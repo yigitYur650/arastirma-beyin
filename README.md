@@ -10,6 +10,7 @@
 [![LLM API Keys: None](https://img.shields.io/badge/API%20keys-none-171717?style=flat-square&labelColor=0a0a0a)](#özellikler)
 
 <p>
+  <a href="#nasıl-çalışır">Nasıl Çalışır?</a> ·
   <a href="#özellikler">Özellikler</a> ·
   <a href="#mimari">Mimari</a> ·
   <a href="#kurulum">Kurulum</a> ·
@@ -26,6 +27,31 @@
 Yerel **Antigravity CLI (`agy -p`)** ve deterministik Python toplayıcılarıyla çalışan, haftada bir bilgisayar açıldığında düşük öncelikle (`BelowNormal`) tetiklenip **Obsidian kasası**, **NotebookLM kaynağı** ve **60 saniyelik Telegram özeti** üreten modüler bilgi işleme sistemi.
 
 Ücretli LLM API anahtarı (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`) kullanmaz. Sürekli açık arka plan servisi veya daemon çalıştırmaz; işini bitirip kapanır.
+
+---
+
+## Nasıl Çalışır?
+
+Sistem kurulduktan sonra sizin ayrıca bir şey başlatmanıza gerek kalmadan haftalık bir araştırma döngüsüyle çalışır:
+
+1. **Konularınızı seçersiniz ve kendi notlarınızı bırakırsınız:** `modules/` klasöründe takip etmek istediğiniz alanları belirlersiniz (ör. AI yazılım mühendisliği, B2B SaaS, makro ekonomi). Hafta içinde karşılaştığınız PDF makaleleri, linkleri veya kısa fikir notlarını da `brain/inbox/` klasörüne atarsınız.
+2. **Haftada bir otomatik uyanır:** Windows Görev Zamanlayıcı her **Pazartesi 09:00**'da motoru tetikler. Bilgisayar o saatte kapalıysa, sonrasında ilk açtığınız anda bilgisayarınızı yavaşlatmadan (`BelowNormal` öncelikle) arka planda başlar.
+3. **Gürültüyü eleyip haftalık tarama yapar:** Her modül için ArXiv, OpenAlex, Semantic Scholar, Hacker News, Reddit, GitHub Trending ve özel RSS kaynaklarını tarar. Önceki haftalarda gördüğü içerikleri SQLite (`state/seen.db`) üzerinden eler; aynı konu aynı hafta 2+ farklı yerde konuşuluyorsa en üste taşır. ArXiv PDF'lerinin özellikle *Limitations / Future Work* kısımlarını keser; kapalı erişimli hakemli makaleleri `.edu.tr` DOI listesine ayırır.
+4. **Yerel `agy -p` ile 4 aşamalı sentez kurar:**
+   - **Inbox eşleştirme:** `brain/inbox/` içine bıraktığınız notları uygun modüle bağlar ve `_processed/` altına arşivler.
+   - **Haritalama & canlı web doğrulaması:** Toplanan sinyalleri ve `config/watchlist.yaml` içindeki özel takip konularınızı son 7 günün güncel web aramasıyla doğrular.
+   - **Katmanlı hafıza güncellemesi:** Her modülün haftalık raporunu (`weekly/`) ve max `1.800` kelimelik `<Modül Adı> - Ana Bilgi.md` özetini günceller; güncelliğini yitiren eski tezleri `Arşiv Günlüğü` dosyasına kaydırır.
+   - **Çapraz sentez ve kavram köprüleri:** Tüm modülleri yukarıdan okuyarak haftanın en güçlü 3 fırsatını çıkarır ve ortak temaları `brain/_kavramlar/` altında birbirine bağlar.
+5. **Özetinizi bırakıp tamamen kapanır:** İşlem yaklaşık 3–5 dakikada bittiğinde `brain/DASHBOARD.md` güncellenir, Telegram'a 60 saniyelik özet kartı + tam rapor `.md` dosyası gelir ve sistem kendini kapatır (arka planda RAM tüketmez).
+
+### Haftalık Çalışma Döngüsü
+
+| Zaman | Ne Olur? | Tekrar Çalışır mı? |
+| :--- | :--- | :--- |
+| **Pazartesi 09:00** (veya PC kapalıysa ilk açılışta) | Tüm `weekly` modüller ve zamanı gelen `biweekly` modüller taranır, sentezlenir ve dağıtılır. | Hayır; `state/last_run_week.txt` haftalık kilidi konur. |
+| **Aynı hafta PC yeniden açıldığında** | Motor haftalık kilidi görüp milisaniyeler içinde çıkar; kotanızı harcamaz. | Yalnızca `--force` ile zorlanırsa. |
+| **Hafta içi herhangi bir an** | `brain/inbox/` içine attığınız yeni not/PDF bir sonraki Pazartesi çalışmasını bekler. | İsterseniz `src/run.py --force` ile hemen çalıştırılır. |
+| **Kota/ağ kesintisi olursa** | Kaldığı adım `state/run_YYYY-Www.json` içine yazılır; sonraki çalışmada kaldığı yerden devam eder. | Evet, tamamlanana kadar. |
 
 ---
 

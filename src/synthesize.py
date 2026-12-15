@@ -386,6 +386,12 @@ def run_cross_synthesis(
     github_url = str(global_cfg.get("github_repo_url") or "").strip() or "(git remote yapılandırılmadı)"
     drive_url = str(global_cfg.get("drive_folder_url") or "").strip() or "(rclone Drive linki yapılandırılmadı)"
 
+    bridge_rule = (
+        "- Çapraz fırsatlar en az iki modülün sinyallerini birleştirmeli (ör. teknik kırılma + B2B SaaS iş modeli / dikey ağrı noktası).\n"
+        if len(module_outputs) >= 2
+        else "- Şu anda tek aktif modül bulunduğu için bu modüldeki farklı tema ve bulgulardan en güçlü 3 stratejik fırsat çıkarılmalı.\n"
+    )
+
     prompt = (
         "Sen tüm araştırma modüllerini yukarıdan gören Baş Strateji Mimarı'sın. "
         "Aşağıdaki modül özetlerini çapraz okuyarak modüller arası fırsat köprüleri, haftanın en güçlü 3 fırsatını, "
@@ -395,8 +401,8 @@ def run_cross_synthesis(
         f"Drive/NotebookLM Linki: {drive_url}\n\n"
         f"Modül Çıktıları:\n{modules_digest[:14000]}\n\n"
         "Kurallar:\n"
-        "- Çapraz fırsatlar en az iki modülün sinyallerini birleştirmeli (ör. teknik kırılma + B2B SaaS iş modeli / dikey ağrı noktası).\n"
-        "- `cross_brief_markdown`: YAML frontmatter, düz `##`/`###` başlıklar, her modülün `living_wikilink` bağlantısı ve `(YYYY-MM-DD, URL)` kanıtları içersin.\n"
+        + bridge_rule
+        + "- `cross_brief_markdown`: YAML frontmatter, düz `##`/`###` başlıklar, her modülün `living_wikilink` bağlantısı ve `(YYYY-MM-DD, URL)` kanıtları içersin.\n"
         "- `key_concepts`: Bu haftanın çapraz fırsatlarını özetleyen 3–5 ortak Türkçe kavram adı döndür.\n"
         "- `telegram_card`: Telegram düz/Markdown mesajı olarak 60 saniyede okunabilir netlikte olsun: modül başına 1-2 vurucu sinyal + Haftanın 3 Çapraz Fırsatı + `.edu.tr` DOI listesi + GitHub/Drive linki (toplam ~2500 karakter altında).\n"
         "- Yanıt dili Türkçe, çıktı SADECE geçerli JSON olsun:\n"

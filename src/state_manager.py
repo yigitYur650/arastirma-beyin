@@ -65,10 +65,15 @@ def should_run_module(module_cfg: dict[str, Any], week: str, last_runs: dict[str
 class RunCheckpoint:
     """Kesinti veya kota hatasında kaldığı adımdan devam etmeyi sağlayan checkpoint yöneticisi."""
 
-    def __init__(self, week: str, dry_run: bool = False) -> None:
+    def __init__(self, week: str, dry_run: bool = False, scope: str | None = None) -> None:
         self.week = week
         self.dry_run = dry_run
-        suffix = "_dryrun" if dry_run else ""
+        parts: list[str] = []
+        if scope:
+            parts.append(scope)
+        if dry_run:
+            parts.append("dryrun")
+        suffix = ("_" + "_".join(parts)) if parts else ""
         self.path: Path = STATE_DIR / f"run_{week}{suffix}.json"
         self.data: dict[str, Any] = self._load_or_init()
 

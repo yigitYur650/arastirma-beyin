@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Modüler 2. Beyin haftalık otonom çalıştırma betiği (PowerShell 5.1 / 7+ uyumlu).
 .DESCRIPTION
@@ -6,7 +6,7 @@
     - Süreç CPU önceliğini `BelowNormal` yapar.
     - `agy usage` ile Antigravity CLI oturumunu doğrular.
     - `src/run.py` çalıştırıp çıktıyı `logs/run_YYYY-Www.log` içine UTF-8 kaydeder.
-    - Başarılı olursa (`exit 0`) ve git remote varsa `brain/` ve `modules/` değişikliklerini commit & push eder.
+    - Başarılı olursa (`exit 0`) ve kullanıcıya ait bir git remote varsa `brain/` ve `modules/` değişikliklerini commit & push eder.
 #>
 
 param(
@@ -31,12 +31,14 @@ try {
     Write-Warning "CPU önceliği BelowNormal olarak ayarlanamadı: $_"
 }
 
+# Python isocalendar() ile birebir uyumlu ISO-8601 hafta hesaplama (Perşembe kuralı)
 $now = Get-Date
-$cal = [System.Globalization.CultureInfo]::InvariantCulture.Calendar
-$isoWeekNum = $cal.GetWeekOfYear($now, [System.Globalization.CalendarWeekRule]::FirstFourDayWeek, [System.DayOfWeek]::Monday)
-$isoYear = $now.Year
-if ($now.Month -eq 1 -and $isoWeekNum -ge 52) { $isoYear -= 1 }
-if ($now.Month -eq 12 -and $isoWeekNum -eq 1) { $isoYear += 1 }
+$dayOffset = 3 - (([int]$now.DayOfWeek + 6) % 7)
+$thursday = $now.AddDays($dayOffset)
+$isoYear = $thursday.Year
+$jan4 = Get-Date -Year $isoYear -Month 1 -Day 4
+$week1Monday = $jan4.AddDays(-(([int]$jan4.DayOfWeek + 6) % 7))
+$isoWeekNum = [int][Math]::Floor(($thursday - $week1Monday).TotalDays / 7) + 1
 $WeekTag = "{0}-W{1:D2}" -f $isoYear, $isoWeekNum
 
 $LockFile = Join-Path $RootDir "state\last_run_week.txt"
@@ -93,9 +95,15 @@ if (-not $AgyExe -or -not (Test-Path $AgyExe)) {
     exit 3
 }
 
+# PowerShell 5.1'de native stderr uyarılarının erken durdurmaması için Continue kullan
+$prevErrPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & $AgyExe usage *>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    Write-Log "[HATA] agy oturum doğrulaması başarısız (exit=$LASTEXITCODE). 'agy login' çalıştırın."
+$agyExit = $LASTEXITCODE
+$ErrorActionPreference = $prevErrPref
+
+if ($agyExit -ne 0) {
+    Write-Log "[HATA] agy oturum doğrulaması başarısız (exit=$agyExit). 'agy login' çalıştırın."
     exit 3
 }
 Write-Log "agy oturumu doğrulandı."
@@ -104,12 +112,14 @@ $PyArgs = @("src\run.py")
 if ($Force) { $PyArgs += "--force" }
 if ($DryRun) { $PyArgs += "--dry-run" }
 
+$ErrorActionPreference = "Continue"
 & $PythonExe @PyArgs 2>&1 | ForEach-Object {
     $text = $_.ToString()
     Write-Output $text
     Add-Content -Path $LogFile -Value $text -Encoding UTF8
 }
 $RunExit = $LASTEXITCODE
+$ErrorActionPreference = $prevErrPref
 Write-Log "src/run.py çıkış kodu: $RunExit"
 
 if ($RunExit -ne 0) {
@@ -118,26 +128,33 @@ if ($RunExit -ne 0) {
 }
 
 if (-not $DryRun -and (Test-Path (Join-Path $RootDir ".git"))) {
-    $RemoteUrl = git remote get-url origin 2>$null
-    if ($LASTEXITCODE -eq 0 -and $RemoteUrl) {
-        git add brain/ modules/
-        git diff --cached --quiet
-        if ($LASTEXITCODE -ne 0) {
-            git commit -m "chore(brain): weekly synthesis $WeekTag"
-            if ($LASTEXITCODE -eq 0) {
-                git push
-                if ($LASTEXITCODE -eq 0) {
-                    Write-Log "Git commit & push tamamlandı ($WeekTag)."
-                } else {
-                    Write-Log "[WARN] git push başarısız oldu."
-                }
-            }
+    $ErrorActionPreference = "Continue"
+    $RemoteUrl = (git remote get-url origin 2>$null)
+    $remoteExit = $LASTEXITCODE
+    if ($remoteExit -eq 0 -and $RemoteUrl) {
+        if ($RemoteUrl -match "yigitYur650/arastirma-beyin") {
+            Write-Log "Origin şablon reposuna işaret ediyor; otomatik commit/push atlandı (kendi reponuza bağlayın)."
         } else {
-            Write-Log "brain/ ve modules/ içinde commit edilecek değişiklik yok."
+            git add brain/ modules/
+            git diff --cached --quiet
+            if ($LASTEXITCODE -ne 0) {
+                git commit -m "chore(brain): weekly synthesis $WeekTag"
+                if ($LASTEXITCODE -eq 0) {
+                    git push
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Log "Git commit & push tamamlandı ($WeekTag)."
+                    } else {
+                        Write-Log "[WARN] git push başarısız oldu."
+                    }
+                }
+            } else {
+                Write-Log "brain/ ve modules/ içinde commit edilecek değişiklik yok."
+            }
         }
     } else {
         Write-Log "Git origin remote tanımlı değil; commit/push atlandı."
     }
+    $ErrorActionPreference = $prevErrPref
 }
 
 Write-Log "=== 2. Beyin Haftalık Motor Tamamlandı ==="

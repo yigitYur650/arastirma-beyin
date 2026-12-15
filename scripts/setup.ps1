@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Modüler 2. Beyin ilk kurulum betiği (her Windows bilgisayarda taşınabilir).
 .DESCRIPTION
@@ -75,9 +75,13 @@ if (-not (Test-Path $VenvPython)) {
 }
 
 Write-Output "Python bağımlılıkları yükleniyor (requirements.txt)..."
-& $VenvPython -m pip install --upgrade pip -q
+$prevErrPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $VenvPython -m pip install --upgrade pip -q 2>&1 | Out-Null
 & $VenvPython -m pip install -r (Join-Path $RootDir "requirements.txt")
-if ($LASTEXITCODE -ne 0) {
+$pipExit = $LASTEXITCODE
+$ErrorActionPreference = $prevErrPref
+if ($pipExit -ne 0) {
     Write-Error "pip install başarısız oldu."
     exit 1
 }
@@ -96,8 +100,12 @@ if (-not (Test-Path $AgyExe)) {
 }
 
 if ($AgyExe) {
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     & $AgyExe usage *>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    $agyExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevErrPref
+    if ($agyExit -eq 0) {
         Write-Output "[OK] Antigravity CLI (agy) oturumu aktif."
     } else {
         Write-Warning "Antigravity CLI bulundu ancak oturum açık değil. Lütfen 'agy login' çalıştırın."

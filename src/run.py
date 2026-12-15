@@ -105,7 +105,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
     print(f"=== 2. Beyin Motoru Başladı | Hafta: {week} | Dry-Run: {args.dry_run} ===")
     print(f"Hedef Modüller: {[m['id'] for m in target_modules]}")
 
-    checkpoint = RunCheckpoint(week=week, dry_run=args.dry_run)
+    checkpoint = RunCheckpoint(week=week, dry_run=args.dry_run, scope=args.module)
     if args.force:
         checkpoint.reset()
 
@@ -212,7 +212,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 mod_id = mod["id"]
                 if mod_id in reduced_map:
                     continue
-                print(f"  [REDUCE] `{mod_id}` -> weekly, living-knowledge, changelog, theses.json...")
+                print(f"  [REDUCE] `{mod_id}` -> haftalık rapor, Ana Bilgi, Arşiv Günlüğü, kavramlar, theses.json...")
                 reduced_res = reduce_module(
                     module_cfg=mod,
                     map_result=mapped_map.get(mod_id, {}),

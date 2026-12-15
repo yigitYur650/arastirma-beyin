@@ -10,7 +10,7 @@
 - `src/utils.py` (`load_all_modules`) her çalıştırmada `modules/*.yaml` dosyalarını otomatik keşfeder.
 - Dosya adı **`_` ile başlayan** YAML'lar (`modules/_template.yaml`) şablon kabul edilir ve **yüklenmez**.
 - Pasife alınan veya rafa kaldırılan modüller `modules/_archived/` altına taşınabilir (veya `enabled: false` yapılır).
-- Yeni bir konu eklemek için **Python kodu değiştirilmez**; yalnızca `modules/<modul-id>.yaml` dosyası oluşturulur. Motor ilk çalıştırmada `brain/<modul-id>/` klasör yapısını (`living-knowledge.md`, `changelog.md`, `theses.json`, `weekly/`) otomatik kurar.
+- Yeni bir konu eklemek için **Python kodu değiştirilmez**; yalnızca `modules/<modul-id>.yaml` dosyası oluşturulur. Motor ilk çalıştırmada `brain/<modul-id>/` klasör yapısını (`<Modül Adı> - Ana Bilgi.md`, `<Modül Adı> - Arşiv Günlüğü.md`, `theses.json`, `weekly/`) ve `brain/_kavramlar/` bağlantılarını otomatik kurar.
 
 ---
 
