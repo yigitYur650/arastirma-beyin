@@ -42,8 +42,8 @@ flowchart LR
 ### 1. Şablonu Kopyalayın
 GitHub'da sağ üstten **"Use this template"** butonuna tıklayarak kendi deponuzu oluşturun veya klonlayın:
 ```powershell
-git clone https://github.com/<KULLANICI_ADINIZ>/<REPO_ADINIZ>.git
-cd <REPO_ADINIZ>
+git clone https://github.com/yigitYur650/arastirma-beyin.git
+cd arastirma-beyin
 ```
 
 ### 2. Ön Gereksinimler
