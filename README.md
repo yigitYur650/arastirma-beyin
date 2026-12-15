@@ -1,6 +1,6 @@
 <div align="center">
 
-![arastirma-beyin](assets/banner.svg)
+![Araştırma Beyni](assets/header.svg)
 
 <br/>
 

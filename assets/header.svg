@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 200" width="1200" height="200" role="img" aria-label="Araştırma Beyni">
+  <rect x="1" y="1" width="1198" height="198" rx="8" fill="#0a0a0a" stroke="#242424" stroke-width="1.2"/>
+
+  <!-- Subtle Corner Bracket Hairlines -->
+  <g stroke="#404040" stroke-width="1.2" fill="none">
+    <path d="M 28 42 L 28 28 L 42 28"/>
+    <path d="M 1158 28 L 1172 28 L 1172 42"/>
+    <path d="M 28 158 L 28 172 L 42 172"/>
+    <path d="M 1158 172 L 1172 172 L 1172 158"/>
+  </g>
+
+  <text x="600" y="96" text-anchor="middle" font-family="'Segoe UI', -apple-system, Helvetica, Arial, sans-serif" font-size="48" font-weight="700" letter-spacing="-1" fill="#fafafa">Araştırma Beyni</text>
+  <text x="600" y="134" text-anchor="middle" font-family="Consolas, 'Courier New', monospace" font-size="15" letter-spacing="0.8" fill="#8a8a8a">Modüler 2. Beyin · Obsidian · Telegram · NotebookLM</text>
+</svg>
