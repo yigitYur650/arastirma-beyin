@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import logging
 import re
@@ -21,6 +22,7 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 SOURCE_NAME = "arxiv"
 DESCRIPTION = "ArXiv XML API + PDF Limitations/Conclusion kesimi"
 BYPASS_KEYWORD_FILTER = True
+MAX_PDF_BYTES = 25 * 1024 * 1024
 
 SECTION_HEADING_RE = re.compile(
     r"(?im)^(?:\d+(?:\.\d+)*\.?\s+|[IVX]+\.\s+)?("
@@ -43,9 +45,16 @@ def _extract_arxiv_pdf_sections(pdf_url: str, tmp_dir: Path, session: requests.S
     try:
         resp = session.get(pdf_url, timeout=35, stream=True)
         resp.raise_for_status()
+        ctype = str(resp.headers.get("Content-Type") or "").lower()
+        if ctype and "pdf" not in ctype and "octet-stream" not in ctype:
+            return ""
+        total = 0
         with pdf_path.open("wb") as fh:
             for chunk in resp.iter_content(chunk_size=65536):
                 if chunk:
+                    total += len(chunk)
+                    if total > MAX_PDF_BYTES:
+                        return ""
                     fh.write(chunk)
 
         reader = PdfReader(str(pdf_path))
@@ -98,6 +107,9 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
     if not categories and not raw_query:
         return []
 
+    days_back = int(source_cfg["days_back"]) if source_cfg.get("days_back") is not None else 21
+    cutoff_date = (dt.date.today() - dt.timedelta(days=days_back)).isoformat()
+
     cat_expr = " OR ".join(f"cat:{c}" for c in categories)
     if cat_expr and raw_query:
         search_query = f"({cat_expr}) AND ({raw_query})"
@@ -114,7 +126,7 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
     try:
         resp = ctx.session.get("https://export.arxiv.org/api/query", params=params, timeout=REQUEST_TIMEOUT)
         resp.raise_for_status()
-        root = ET.fromstring(resp.text)
+        root = ET.fromstring(resp.content)
     except Exception as exc:
         print(f"  [WARN] ArXiv API hatası: {exc}")
         return []
@@ -124,11 +136,20 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
     items: list[dict[str, Any]] = []
     pdf_count = 0
 
-    for entry in root.findall("atom:entry", ns)[: ctx.max_items]:
-        title = clean_whitespace(entry.findtext("atom:title", "", ns))
-        summary = clean_whitespace(entry.findtext("atom:summary", "", ns))
-        published = (entry.findtext("atom:published", "", ns) or "")[:10]
+    for entry in root.findall("atom:entry", ns):
+        if len(items) >= ctx.max_items:
+            break
         entry_id = entry.findtext("atom:id", "", ns) or ""
+        if "api/errors" in entry_id:
+            continue
+        title = clean_whitespace(entry.findtext("atom:title", "", ns))
+        if not title or title.lower() == "error":
+            continue
+        published = (entry.findtext("atom:published", "", ns) or "")[:10]
+        if published and days_back > 0 and published < cutoff_date:
+            continue
+
+        summary = clean_whitespace(entry.findtext("atom:summary", "", ns))
         arxiv_id = extract_arxiv_id(entry_id)
 
         pdf_url = ""

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote
 
 from bs4 import BeautifulSoup
 
@@ -25,9 +25,10 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
     per_lang = max(2, ctx.max_items // max(1, len(languages)))
 
     for lang in languages:
+        slug = quote(str(lang).strip().lower().replace(" ", "-")) if lang else ""
         url = (
-            f"https://github.com/trending/{quote_plus(lang)}?since=weekly"
-            if lang
+            f"https://github.com/trending/{slug}?since=weekly"
+            if slug
             else "https://github.com/trending?since=weekly"
         )
         try:
@@ -59,10 +60,12 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
 
     if not items:
         since = (dt.date.today() - dt.timedelta(days=14)).isoformat()
+        lang_filters = " ".join(f"language:{str(l).strip()}" for l in languages if str(l).strip())
+        q = f"created:>{since} stars:>50 {lang_filters}".strip()
         try:
             resp = ctx.session.get(
                 "https://api.github.com/search/repositories",
-                params={"q": f"created:>{since} stars:>50", "sort": "stars", "order": "desc", "per_page": ctx.max_items},
+                params={"q": q, "sort": "stars", "order": "desc", "per_page": ctx.max_items},
                 timeout=REQUEST_TIMEOUT,
             )
             resp.raise_for_status()

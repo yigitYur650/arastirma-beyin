@@ -87,8 +87,10 @@ class SeenDatabase:
             canonical_key = f"arxiv:{arxiv_id}"
         elif norm_url:
             canonical_key = f"url:{norm_url}"
-        else:
+        elif t_fp:
             canonical_key = f"title:{t_fp}"
+        else:
+            canonical_key = f"raw:{hash(title)}"
 
         enriched = dict(item)
         enriched["doi"] = doi
@@ -117,7 +119,7 @@ class SeenDatabase:
             if row:
                 return row["canonical_key"]
 
-        if item.get("title_fp") and len(item["title_fp"]) >= 16:
+        if item.get("title_fp") and len(item["title_fp"]) >= 8:
             row = conn.execute(
                 "SELECT canonical_key FROM seen_items WHERE title_fp = ?", (item["title_fp"],)
             ).fetchone()
@@ -201,10 +203,14 @@ class SeenDatabase:
                 if resolved_key not in kept_by_key:
                     kept_by_key[resolved_key] = item
                 else:
-                    # Zengin metni/PDF kesimini veya kurumsal erişim etiketini koru
+                    # Zengin metni/PDF kesimini, uzun özeti, puanı ve kurumsal erişim etiketini koru
                     prev = kept_by_key[resolved_key]
                     if len(str(item.get("extracted_text", ""))) > len(str(prev.get("extracted_text", ""))):
                         prev["extracted_text"] = item["extracted_text"]
+                    if len(str(item.get("summary", ""))) > len(str(prev.get("summary", ""))):
+                        prev["summary"] = item["summary"]
+                    if int(item.get("keyword_hits", 0)) > int(prev.get("keyword_hits", 0)):
+                        prev["keyword_hits"] = item["keyword_hits"]
                     if item.get("institutional_access") and not prev.get("institutional_access"):
                         prev["institutional_access"] = True
                         prev["access_badge"] = item.get("access_badge", "[Kurumsal Erişim / .edu.tr DOI]")

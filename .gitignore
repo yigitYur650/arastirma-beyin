@@ -11,13 +11,18 @@ __pycache__/
 *$py.class
 *.egg-info/
 
-# Raw data, runtime state, logs (never commit)
+# Raw data, runtime state, logs, personal inbox (never commit)
 data/raw/*
 !data/raw/.gitkeep
 state/*
 !state/.gitkeep
 logs/*
 !logs/.gitkeep
+brain/inbox/*
+!brain/inbox/.gitkeep
+!brain/inbox/_processed/
+brain/inbox/_processed/*
+!brain/inbox/_processed/.gitkeep
 
 # Temporary files
 *.tmp

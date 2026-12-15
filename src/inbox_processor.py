@@ -2,36 +2,43 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from pypdf import PdfReader
 
 from .agy_client import call_agy
 from .utils import INBOX_DIR, INBOX_PROCESSED_DIR, read_text
 
+logging.getLogger("pypdf").setLevel(logging.ERROR)
+
 SUPPORTED_EXTENSIONS = {".md", ".txt", ".pdf"}
 
 
-def _extract_inbox_file_text(path: Path) -> str:
+def _extract_inbox_file_text(path: Path) -> tuple[str, str]:
+    """Dosya metnini ve varsa hata mesajını `(metin, hata)` olarak döndürür."""
     ext = path.suffix.lower()
     if ext in (".md", ".txt"):
-        return read_text(path)
+        return read_text(path), ""
     if ext == ".pdf":
         try:
             reader = PdfReader(str(path))
             pages = [p.extract_text() or "" for p in reader.pages[:12]]
-            return "\n".join(pages)
+            return "\n".join(pages), ""
         except Exception as exc:
-            return f"[PDF okuma hatası ({path.name}): {exc}]"
-    return ""
+            return "", str(exc)
+    return "", "desteklenmeyen dosya uzantısı"
 
 
 def process_inbox(
     active_modules: list[dict[str, Any]],
     week: str,
     agy_cfg: dict[str, Any],
+    dry_run: bool = False,
+    processed_files: set[str] | None = None,
+    on_file_processed: Callable[[str, str, dict[str, Any]], None] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """`brain/inbox/` içindeki dosyaları okur, `agy -p` ile modüle eşler ve `_processed/` altına taşır."""
     INBOX_DIR.mkdir(parents=True, exist_ok=True)
@@ -53,10 +60,19 @@ def process_inbox(
         f"- id: `{m['id']}` | ad: {m.get('name', m['id'])} | odak: {', '.join((m.get('focus_keywords') or [])[:8])}"
         for m in active_modules
     )
+    already_done = processed_files or set()
 
     for path in files:
-        content = _extract_inbox_file_text(path).strip()
+        if path.name in already_done:
+            continue
+
+        content, err = _extract_inbox_file_text(path)
+        content = content.strip()
+        if err:
+            print(f"  [WARN] Inbox dosyası okunamadı ve atlandı ({path.name}): {err}")
+            continue
         if not content:
+            print(f"  [WARN] Inbox dosyası boş veya metin çıkarılamadı ({path.name}); atlandı.")
             continue
 
         prompt = (
@@ -93,13 +109,17 @@ def process_inbox(
         key_points = result.get("key_points") if isinstance(result, dict) and isinstance(result.get("key_points"), list) else []
         urls = result.get("urls") if isinstance(result, dict) and isinstance(result.get("urls"), list) else []
 
+        dest = INBOX_PROCESSED_DIR / f"{week}_{path.name}"
+        if dest.exists():
+            dest = INBOX_PROCESSED_DIR / f"{week}_{path.stem}_{int(path.stat().st_mtime)}{path.suffix}"
+
         inbox_item = {
             "source_type": "inbox",
             "is_inbox": True,
             "signal_badge": "[📥 KULLANICI INBOX NOTU]",
             "filename": path.name,
             "title": title,
-            "url": urls[0] if urls else f"brain/inbox/_processed/{week}_{path.name}",
+            "url": urls[0] if urls else f"brain/inbox/_processed/{dest.name}",
             "published_at": week,
             "summary": summary,
             "key_points": key_points,
@@ -107,10 +127,13 @@ def process_inbox(
         }
         routed[target_id].append(inbox_item)
 
-        dest = INBOX_PROCESSED_DIR / f"{week}_{path.name}"
-        if dest.exists():
-            dest = INBOX_PROCESSED_DIR / f"{week}_{path.stem}_{int(path.stat().st_mtime)}{path.suffix}"
-        shutil.move(str(path), str(dest))
-        print(f"  [INBOX] '{path.name}' -> '{target_id}' modülüne eşlendi ve _processed/ altına taşındı.")
+        if dry_run:
+            print(f"  [DRY-RUN INBOX] '{path.name}' -> '{target_id}' eşlendi (dosya taşınmadı).")
+        else:
+            shutil.move(str(path), str(dest))
+            print(f"  [INBOX] '{path.name}' -> '{target_id}' modülüne eşlendi ve _processed/{dest.name} altına taşındı.")
+
+        if on_file_processed:
+            on_file_processed(path.name, target_id, inbox_item)
 
     return routed

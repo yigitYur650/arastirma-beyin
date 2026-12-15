@@ -13,6 +13,7 @@ import yaml
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MODULES_DIR = ROOT_DIR / "modules"
+COMMUNITY_MODULES_DIR = MODULES_DIR / "community"
 ARCHIVED_MODULES_DIR = MODULES_DIR / "_archived"
 CONFIG_DIR = ROOT_DIR / "config"
 BRAIN_DIR = ROOT_DIR / "brain"
@@ -40,14 +41,20 @@ TRACKING_QUERY_PARAMS = {
     "mc_eid",
 }
 
-ARXIV_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf)/|arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?", re.IGNORECASE)
+ARXIV_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf)/|arxiv:)(\d{4}\.\d{4,5})(?:v\d+)?", re.IGNORECASE)
 DOI_RE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?(10\.\d{4,9}/[^\s\"'<>\]\)]+)", re.IGNORECASE)
+WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
 
 
 def ensure_dirs() -> None:
     """Projenin temel çalışma klasörlerini oluşturur."""
     for folder in (
         MODULES_DIR,
+        COMMUNITY_MODULES_DIR,
         ARCHIVED_MODULES_DIR,
         CONFIG_DIR,
         BRAIN_DIR,
@@ -175,7 +182,7 @@ def title_fingerprint(title: str) -> str:
     """Başlık eşleştirmesi için noktalama ve boşluklardan arındırılmış parmak izi üretir."""
     if not title:
         return ""
-    lowered = title.lower()
+    lowered = title.replace("İ", "i").replace("I", "ı").lower()
     cleaned = re.sub(r"[^a-z0-9çğıöşü]+", " ", lowered)
     tokens = [tok for tok in cleaned.split() if len(tok) > 1]
     return " ".join(tokens[:16])
@@ -195,12 +202,14 @@ def count_words(text: str) -> int:
 
 
 def sanitize_filename(name: str, max_len: int = 72) -> str:
-    """Windows dosya adı kurallarına uygun, Türkçe karakterleri koruyan okunaklı ad döndürür."""
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(name or ""))
+    """Windows ve Obsidian kurallarına uygun, Türkçe karakterleri koruyan okunaklı ad döndürür."""
+    cleaned = re.sub(r'[<>:"/\\|?*\[\]#^\x00-\x1f]+', " ", str(name or ""))
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
     if len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip(" .")
-    return cleaned or "Not"
+    if not cleaned or cleaned.upper() in WINDOWS_RESERVED_NAMES:
+        return f"{cleaned or 'Not'}_dosya"
+    return cleaned
 
 
 def format_week_tr(week: str) -> str:
@@ -305,6 +314,23 @@ def load_all_modules(include_archived: bool = False) -> list[dict[str, Any]]:
             cfg["_path"] = str(path)
             cfg["_archived"] = True
             modules.append(cfg)
+    return modules
+
+
+def load_community_modules() -> list[dict[str, Any]]:
+    """modules/community/*.yaml altındaki topluluk katalog modüllerini yükler."""
+    if not COMMUNITY_MODULES_DIR.exists():
+        return []
+    modules: list[dict[str, Any]] = []
+    for path in sorted(COMMUNITY_MODULES_DIR.glob("*.yaml")):
+        if path.name.startswith("_"):
+            continue
+        cfg = load_yaml(path)
+        if not cfg:
+            continue
+        cfg.setdefault("id", path.stem)
+        cfg["_path"] = str(path)
+        modules.append(cfg)
     return modules
 
 

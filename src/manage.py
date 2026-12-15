@@ -1,7 +1,9 @@
-"""Tek komutluk Modül Sihirbazı CLI (`src/manage.py`).
+"""Tek komutluk Modül ve Kaynak Yönetim CLI (`src/manage.py`).
 
 Kullanım:
   python src/manage.py list
+  python src/manage.py catalog
+  python src/manage.py use <id>
   python src/manage.py sources
   python src/manage.py enable <id>
   python src/manage.py disable <id>
@@ -19,15 +21,18 @@ from typing import Any
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.agy_client import call_agy
+from src.agy_client import AgyExecutionError, AgyQuotaError, call_agy
 from src.sources import list_registered_sources
 from src.state_manager import load_module_last_runs
 from src.utils import (
+    COMMUNITY_MODULES_DIR,
     MODULES_DIR,
     ensure_dirs,
     ensure_module_brain_dirs,
     load_all_modules,
+    load_community_modules,
     load_global_config,
+    load_yaml,
     save_yaml,
     slugify,
 )
@@ -56,6 +61,45 @@ def cmd_list() -> int:
     return 0
 
 
+def cmd_catalog() -> int:
+    catalog = load_community_modules()
+    if not catalog:
+        print("Topluluk kataloğunda modül bulunamadı (`modules/community/`).")
+        return 0
+    installed = {m["id"] for m in load_all_modules(include_archived=False)}
+    print(f"{'ID':<28} {'KURULU':<8} {'SIKLIK':<10} {'WEB':<5} {'AD'}")
+    print("-" * 92)
+    for mod in catalog:
+        mod_id = mod["id"]
+        has_it = "Evet" if mod_id in installed else "Hayır"
+        cadence = str(mod.get("cadence") or "weekly")
+        web_q = str(mod.get("max_web_queries") or 0)
+        name = str(mod.get("name") or mod_id)
+        print(f"{mod_id:<28} {has_it:<8} {cadence:<10} {web_q:<5} {name}")
+    return 0
+
+
+def cmd_use(module_id: str) -> int:
+    src_path = COMMUNITY_MODULES_DIR / f"{module_id}.yaml"
+    if not src_path.exists():
+        print(f"[HATA] Topluluk kataloğunda modül bulunamadı: {src_path}")
+        return 1
+    dest_path = MODULES_DIR / f"{module_id}.yaml"
+    if dest_path.exists():
+        print(f"[BİLGİ] `{module_id}` zaten kurulu ({dest_path}). Açmak için `enable {module_id}` kullanın.")
+        return 1
+    cfg = load_yaml(src_path)
+    if not cfg:
+        print(f"[HATA] Modül YAML'ı okunamadı: {src_path}")
+        return 1
+    cfg["id"] = module_id
+    cfg["enabled"] = True
+    save_yaml(dest_path, cfg)
+    ensure_module_brain_dirs(module_id)
+    print(f"[OK] `{module_id}` topluluk kataloğundan kuruldu ve aktif edildi: {dest_path}")
+    return 0
+
+
 def cmd_sources() -> int:
     sources = list_registered_sources()
     if not sources:
@@ -71,35 +115,22 @@ def cmd_sources() -> int:
 
 
 def _set_module_enabled(module_id: str, enabled: bool) -> int:
-    target_path = MODULES_DIR / f"{module_id}.yaml"
+    clean_id = module_id.removesuffix(".yaml")
+    target_path = MODULES_DIR / f"{clean_id}.yaml"
     if not target_path.exists():
         print(f"[HATA] Modül bulunamadı: {target_path}")
         return 1
     modules = {m["id"]: m for m in load_all_modules(include_archived=False)}
-    cfg = modules.get(module_id)
+    cfg = modules.get(clean_id)
     if not cfg:
-        print(f"[HATA] Modül yüklenemedi: {module_id}")
+        print(f"[HATA] Modül yüklenemedi: {clean_id}")
         return 1
     cfg.pop("_path", None)
     cfg.pop("_archived", None)
     cfg["enabled"] = enabled
     save_yaml(target_path, cfg)
     state_txt = "aktif edildi" if enabled else "pasif yapıldı"
-    print(f"[OK] `{module_id}` modülü {state_txt} ({target_path}).")
-    return 0
-
-
-def cmd_sources() -> int:
-    sources = list_registered_sources()
-    if not sources:
-        print("Kayıtlı kaynak eklentisi bulunamadı (`src/sources/`).")
-        return 0
-    print(f"{'KAYNAK':<20} {'BYPASS':<8} {'AÇIKLAMA':<46} {'DOSYA'}")
-    print("-" * 100)
-    for src in sources:
-        bypass = "Evet" if src.get("bypass_keyword_filter") else "Hayır"
-        fname = Path(src.get("file", "")).name
-        print(f"{src['name']:<20} {bypass:<8} {src.get('description', ''):<46} {fname}")
+    print(f"[OK] `{clean_id}` modülü {state_txt} ({target_path}).")
     return 0
 
 
@@ -143,21 +174,41 @@ def cmd_add(topic_name: str) -> int:
     )
 
     print(f"[AGY] `{topic_name}` için modül şeması üretiliyor...")
-    proposal: Any = call_agy(
-        prompt=prompt,
-        expect_json=True,
-        enable_web_search=False,
-        timeout=int(global_cfg.get("agy_timeout_seconds", 180)),
-        model=str(global_cfg.get("agy_model", "")),
-        effort=str(global_cfg.get("agy_effort", "medium")),
-    )
+    try:
+        proposal: Any = call_agy(
+            prompt=prompt,
+            expect_json=True,
+            enable_web_search=False,
+            timeout=int(global_cfg.get("agy_timeout_seconds", 180)),
+            model=str(global_cfg.get("agy_model", "")),
+            effort=str(global_cfg.get("agy_effort", "medium")),
+        )
+    except (AgyQuotaError, AgyExecutionError) as exc:
+        print(f"[HATA] `agy` çağrısı başarısız: {exc}")
+        return 1
+
     if not isinstance(proposal, dict):
         print("[HATA] `agy` geçerli modül JSON'u döndürmedi.")
         return 1
 
     proposal["id"] = slug
-    proposal.setdefault("name", topic_name)
-    proposal.setdefault("enabled", True)
+    proposal["name"] = str(proposal.get("name") or topic_name)
+    proposal["enabled"] = True if proposal.get("enabled") is None else bool(proposal["enabled"])
+    if proposal.get("cadence") not in ("weekly", "biweekly"):
+        proposal["cadence"] = "weekly"
+    mwq = proposal.get("max_web_queries")
+    if isinstance(mwq, bool) or not isinstance(mwq, int) or not (1 <= mwq <= 12):
+        proposal["max_web_queries"] = 3
+    if not isinstance(proposal.get("focus_keywords"), list) or not proposal.get("focus_keywords"):
+        proposal["focus_keywords"] = [topic_name.lower()]
+    if not isinstance(proposal.get("exclude_keywords"), list):
+        proposal["exclude_keywords"] = ["crypto", "nft", "airdrop"]
+    if not isinstance(proposal.get("sources"), dict) or not proposal.get("sources"):
+        print("[HATA] Üretilen modülde `sources` sözlüğü eksik.")
+        return 1
+    if not isinstance(proposal.get("synthesis_lens"), str) or not proposal.get("synthesis_lens", "").strip():
+        proposal["synthesis_lens"] = f"{topic_name} alanındaki yapısal kırılmaları ve ürün fırsatlarını analiz et."
+
     save_yaml(out_path, proposal)
     ensure_module_brain_dirs(slug)
     print(f"[OK] Yeni modül oluşturuldu: {out_path}")
@@ -165,27 +216,20 @@ def cmd_add(topic_name: str) -> int:
     return 0
 
 
-def cmd_sources() -> int:
-    sources = list_registered_sources()
-    if not sources:
-        print("Kayıtlı kaynak eklentisi bulunamadı (`src/sources/`).")
-        return 0
-    print(f"{'KAYNAK':<20} {'BYPASS':<8} {'AÇIKLAMA':<46} {'DOSYA'}")
-    print("-" * 100)
-    for src in sources:
-        bypass = "Evet" if src.get("bypass_keyword_filter") else "Hayır"
-        fname = Path(src.get("file", "")).name
-        print(f"{src['name']:<20} {bypass:<8} {src.get('description', ''):<46} {fname}")
-    return 0
-
-
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ensure_dirs()
     parser = argparse.ArgumentParser(description="Modüler 2. Beyin Modül Yönetim Sihirbazı")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", help="Tüm modülleri listeler")
+    sub.add_parser("list", help="Kurulu modülleri listeler")
+    sub.add_parser("catalog", help="Topluluk kataloğundaki (`modules/community/`) modülleri listeler")
     sub.add_parser("sources", help="Otomatik keşfedilen kaynak eklentilerini listeler")
+
+    p_use = sub.add_parser("use", help="Topluluk kataloğundan bir modülü `modules/` altına kurar")
+    p_use.add_argument("module_id", help="Topluluk modülü ID (dosya adı)")
 
     p_en = sub.add_parser("enable", help="Modülü aktifleştirir")
     p_en.add_argument("module_id", help="Modül ID (dosya adı)")
@@ -199,6 +243,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "list":
         return cmd_list()
+    if args.command == "catalog":
+        return cmd_catalog()
+    if args.command == "use":
+        return cmd_use(args.module_id)
     if args.command == "sources":
         return cmd_sources()
     if args.command == "enable":

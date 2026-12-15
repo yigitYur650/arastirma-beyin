@@ -7,6 +7,7 @@ otomatik keşfedilir (`discover_sources()`). Yeni bir kaynak eklemek için
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .db import SeenDatabase
@@ -17,6 +18,24 @@ from .utils import DATA_RAW_DIR, STATE_DIR, save_json
 DEFAULT_BYPASS_SOURCES = {"yc_rfs", "arxiv", "openalex", "semantic_scholar"}
 
 
+def _compile_keyword_patterns(keywords: list[str] | str | None) -> list[re.Pattern[str]]:
+    if isinstance(keywords, str):
+        raw_list = [keywords]
+    elif isinstance(keywords, list):
+        raw_list = [str(k) for k in keywords]
+    else:
+        raw_list = []
+
+    patterns: list[re.Pattern[str]] = []
+    for kw in raw_list:
+        cleaned = kw.lower().strip()
+        if not cleaned:
+            continue
+        # Kelime sınırı eşleşmesi ('crypto' -> 'cryptography' veya 'yc' -> 'policy' yanlış eşleşmesini önler)
+        patterns.append(re.compile(r"(?<!\w)" + re.escape(cleaned) + r"(?!\w)"))
+    return patterns
+
+
 def filter_items_by_keywords(
     items: list[dict[str, Any]],
     focus_keywords: list[str],
@@ -24,8 +43,8 @@ def filter_items_by_keywords(
     bypass_sources: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Öğeleri `exclude_keywords` ile eler ve `focus_keywords` eşleşmesine göre puanlar."""
-    focus = [k.lower().strip() for k in (focus_keywords or []) if str(k).strip()]
-    excludes = [k.lower().strip() for k in (exclude_keywords or []) if str(k).strip()]
+    focus_patterns = _compile_keyword_patterns(focus_keywords)
+    exclude_patterns = _compile_keyword_patterns(exclude_keywords)
     bypass = bypass_sources if bypass_sources is not None else DEFAULT_BYPASS_SOURCES
 
     filtered: list[dict[str, Any]] = []
@@ -38,13 +57,13 @@ def filter_items_by_keywords(
             ]
         ).lower()
 
-        if any(bad in haystack for bad in excludes):
+        if any(rx.search(haystack) for rx in exclude_patterns):
             continue
 
-        hits = sum(1 for kw in focus if kw in haystack)
+        hits = sum(1 for rx in focus_patterns if rx.search(haystack))
         source_type = str(item.get("source_type") or "")
         base_source = source_type.split(":", 1)[0]
-        if focus and hits == 0 and source_type not in bypass and base_source not in bypass:
+        if focus_patterns and hits == 0 and source_type not in bypass and base_source not in bypass:
             continue
 
         enriched = dict(item)
@@ -124,5 +143,6 @@ def fetch_module_sources(
         },
         "items": deduped,
     }
-    save_json(DATA_RAW_DIR / f"{week}_{module_id}.json", raw_payload)
+    suffix = "_dryrun" if dry_run else ""
+    save_json(DATA_RAW_DIR / f"{week}_{module_id}{suffix}.json", raw_payload)
     return raw_payload

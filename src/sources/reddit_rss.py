@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from typing import Any
 
@@ -13,6 +14,16 @@ from .base import REQUEST_TIMEOUT, FetchContext, clean_whitespace
 SOURCE_NAME = "reddit_rss"
 DESCRIPTION = "Reddit haftalık RSS akışları"
 BYPASS_KEYWORD_FILTER = False
+
+
+def _format_entry_date(entry: Any) -> str:
+    parsed_tm = getattr(entry, "published_parsed", None) or getattr(entry, "updated_parsed", None)
+    if parsed_tm:
+        try:
+            return dt.date(parsed_tm.tm_year, parsed_tm.tm_mon, parsed_tm.tm_mday).isoformat()
+        except Exception:
+            pass
+    return str(getattr(entry, "published", "") or getattr(entry, "updated", ""))[:10]
 
 
 def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]:
@@ -51,7 +62,7 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
             link = getattr(entry, "link", "")
             raw_summary = getattr(entry, "summary", "") or ""
             clean_summary = BeautifulSoup(raw_summary, "html.parser").get_text(" ", strip=True)
-            published = str(getattr(entry, "published", "") or getattr(entry, "updated", ""))[:16]
+            published = _format_entry_date(entry)
             if title:
                 items.append(
                     {

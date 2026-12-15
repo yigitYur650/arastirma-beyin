@@ -1,0 +1,66 @@
+id: "b2b-saas-opportunities"
+name: "AI-Native B2B SaaS ve Dikey Otomasyon Fırsatları"
+enabled: false
+cadence: "weekly"
+max_web_queries: 4
+
+focus_keywords:
+  - "b2b"
+  - "saas"
+  - "outcome-based"
+  - "pricing"
+  - "vertical ai"
+  - "workflow"
+  - "automation"
+  - "enterprise"
+  - "agent"
+  - "compliance"
+  - "yc"
+  - "rfs"
+  - "startup"
+
+exclude_keywords:
+  - "crypto"
+  - "forex"
+  - "dropshipping"
+  - "casino"
+  - "nft"
+
+sources:
+  arxiv:
+    enabled: false
+    categories: []
+    query: ""
+  openalex:
+    enabled: true
+    queries:
+      - "enterprise AI automation software pricing SaaS"
+    days_back: 60
+  semantic_scholar:
+    enabled: false
+    queries: []
+  hn:
+    enabled: true
+    queries:
+      - "B2B SaaS AI"
+      - "outcome based pricing"
+      - "vertical AI"
+    min_points: 15
+    days_back: 7
+  reddit_rss:
+    enabled: true
+    subreddits: ["SaaS", "startups", "ClaudeAI", "LocalLLaMA"]
+  github_trending:
+    enabled: true
+    languages: ["typescript", "python"]
+  yc_rfs:
+    enabled: true
+  extra_rss:
+    enabled: false
+    urls: []
+
+synthesis_lens: |
+  Ticari B2B SaaS kırılmasını ve ürünleştirme fırsatlarını analiz et:
+  - Koltuk bazlı (per-seat) fiyatlamadan sonuç odaklı (outcome-based) yazılıma geçiş sinyallerini yakala.
+  - Kurumsal ağrı noktalarını (entegrasyon, denetlenebilirlik, gizlilik/yerel LLM) ve YC RFS sinyallerini somut dikey otomasyon fırsatlarına dönüştür.
+  - Her fırsatta kimin bütçesi, kırılma noktası ve savunulabilir hendek (moat) boyutunu netleştir.

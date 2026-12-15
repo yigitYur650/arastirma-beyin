@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from typing import Any
 
@@ -17,15 +18,19 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
     if not source_cfg.get("enabled"):
         return []
     queries = source_cfg.get("queries") or []
+    days_back = int(source_cfg["days_back"]) if source_cfg.get("days_back") is not None else 60
+    since_date = (dt.date.today() - dt.timedelta(days=days_back)).isoformat()
     items: list[dict[str, Any]] = []
     per_query = max(2, ctx.max_items // max(1, len(queries)))
 
     for query in queries:
-        params = {
+        params: dict[str, Any] = {
             "query": query,
             "limit": per_query,
             "fields": "title,abstract,year,publicationDate,url,citationCount,isOpenAccess,openAccessPdf,externalIds,venue",
         }
+        if days_back > 0:
+            params["publicationDateOrYear"] = f"{since_date}:"
         data = None
         for attempt in range(2):
             try:

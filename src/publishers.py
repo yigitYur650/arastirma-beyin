@@ -26,6 +26,11 @@ from .utils import (
 )
 
 
+def _esc_table_link(wikilink: str) -> str:
+    """Markdown tablo hücrelerinde `|` ayracı satırı bölmesin diye wikilink içini kaçırır."""
+    return wikilink.replace("|", "\\|")
+
+
 def _resolve_module_weekly_link(mod: dict[str, Any], week: str, last_run: str) -> str:
     mod_id = mod["id"]
     for candidate_week in (week, last_run):
@@ -33,10 +38,12 @@ def _resolve_module_weekly_link(mod: dict[str, Any], week: str, last_run: str) -
             continue
         new_name = weekly_report_filename(mod, candidate_week)
         if (BRAIN_DIR / mod_id / "weekly" / new_name).exists():
-            return f"[[{wikilink_stem(f'{mod_id}/weekly/{new_name}')}|{format_week_tr(candidate_week)} Raporu]]"
+            return _esc_table_link(
+                f"[[{wikilink_stem(f'{mod_id}/weekly/{new_name}')}|{format_week_tr(candidate_week)} Raporu]]"
+            )
         legacy_name = f"{candidate_week}.md"
         if (BRAIN_DIR / mod_id / "weekly" / legacy_name).exists():
-            return f"[[{mod_id}/weekly/{candidate_week}|{format_week_tr(candidate_week)} Raporu]]"
+            return _esc_table_link(f"[[{mod_id}/weekly/{candidate_week}|{format_week_tr(candidate_week)} Raporu]]")
     return "—"
 
 
@@ -82,9 +89,9 @@ def update_dashboard(
 
         new_living = living_knowledge_filename(mod)
         if (BRAIN_DIR / mod_id / new_living).exists() or not (BRAIN_DIR / mod_id / "living-knowledge.md").exists():
-            living_link = f"[[{wikilink_stem(f'{mod_id}/{new_living}')}|{mod_name} - Ana Bilgi]]"
+            living_link = _esc_table_link(f"[[{wikilink_stem(f'{mod_id}/{new_living}')}|{mod_name} - Ana Bilgi]]")
         else:
-            living_link = f"[[{mod_id}/living-knowledge|{mod_name} - Ana Bilgi]]"
+            living_link = _esc_table_link(f"[[{mod_id}/living-knowledge|{mod_name} - Ana Bilgi]]")
 
         weekly_link = _resolve_module_weekly_link(mod, week, last_run)
         lines.append(
@@ -183,7 +190,11 @@ def sync_rclone(global_cfg: dict[str, Any], dry_run: bool = False) -> bool:
         "--include",
         "_kavramlar/**",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+    except Exception as exc:
+        print(f"  [WARN] rclone çalıştırılamadı veya zaman aşımına uğradı: {exc}")
+        return False
     if proc.returncode != 0:
         print(f"  [WARN] rclone hatası: {proc.stderr or proc.stdout}")
         return False
@@ -233,8 +244,8 @@ def send_telegram_brief(
         print("  [INFO] `.env` içinde TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID tanımlı değil; Telegram atlandı.")
         return False
 
-    # Telegram sendMessage 4096 char limit
-    text_to_send = card_text[:3900]
+    # Telegram sendMessage 4096 char limit (boş mesaj HTTP 400 verir)
+    text_to_send = (card_text or "").strip()[:3900] or f"🧭 2. Beyin Haftalık Raporu hazır ({week})."
     try:
         msg_resp = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
@@ -245,17 +256,19 @@ def send_telegram_brief(
             print(f"  [WARN] Telegram sendMessage hatası: {msg_resp.status_code} {msg_resp.text}")
             return False
 
-        brief_file = Path(cross_brief_path)
-        if brief_file.exists():
-            with brief_file.open("rb") as fh:
-                doc_resp = requests.post(
-                    f"https://api.telegram.org/bot{token}/sendDocument",
-                    data={"chat_id": chat_id, "caption": f"2. Beyin Haftalık Çapraz Sentez ({week})"},
-                    files={"document": (brief_file.name, fh, "text/markdown")},
-                    timeout=35,
-                )
-            if not doc_resp.ok:
-                print(f"  [WARN] Telegram sendDocument hatası: {doc_resp.status_code} {doc_resp.text}")
+        brief_str = str(cross_brief_path or "").strip()
+        if brief_str:
+            brief_file = Path(brief_str)
+            if brief_file.is_file():
+                with brief_file.open("rb") as fh:
+                    doc_resp = requests.post(
+                        f"https://api.telegram.org/bot{token}/sendDocument",
+                        data={"chat_id": chat_id, "caption": f"2. Beyin Haftalık Çapraz Sentez ({week})"},
+                        files={"document": (brief_file.name, fh, "text/markdown")},
+                        timeout=35,
+                    )
+                if not doc_resp.ok:
+                    print(f"  [WARN] Telegram sendDocument hatası: {doc_resp.status_code} {doc_resp.text}")
         print("  [TELEGRAM] Kokpit kartı ve çapraz sentez dosyası gönderildi.")
         return True
     except Exception as exc:

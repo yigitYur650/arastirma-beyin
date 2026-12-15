@@ -32,13 +32,14 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
         return []
 
     digest = hashlib.sha256(clean_text.encode("utf-8")).hexdigest()
-    hash_file = ctx.state_dir / "yc_rfs_hash.txt"
+    hash_file = ctx.state_dir / f"yc_rfs_hash_{ctx.module_id}.txt"
     prev_digest = read_text(hash_file).strip() if hash_file.exists() else ""
 
     if prev_digest == digest and not (ctx.force or ctx.dry_run):
         return []
 
-    write_text(hash_file, digest + "\n")
+    if not ctx.dry_run:
+        write_text(hash_file, digest + "\n")
     status_note = "İlk referans kaydı" if not prev_digest else "İçerik değişikliği algılandı (SHA-256 diff)"
     return [
         {

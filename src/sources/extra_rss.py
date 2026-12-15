@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 
 import feedparser
@@ -12,6 +13,16 @@ from .base import REQUEST_TIMEOUT, FetchContext, clean_whitespace
 SOURCE_NAME = "extra_rss"
 DESCRIPTION = "Özel RSS/Atom akış listesi"
 BYPASS_KEYWORD_FILTER = False
+
+
+def _format_entry_date(entry: Any) -> str:
+    parsed_tm = getattr(entry, "published_parsed", None) or getattr(entry, "updated_parsed", None)
+    if parsed_tm:
+        try:
+            return dt.date(parsed_tm.tm_year, parsed_tm.tm_mon, parsed_tm.tm_mday).isoformat()
+        except Exception:
+            pass
+    return str(getattr(entry, "published", "") or getattr(entry, "updated", ""))[:10]
 
 
 def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]:
@@ -30,7 +41,7 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
             for entry in parsed.entries[:per_feed]:
                 title = clean_whitespace(getattr(entry, "title", ""))
                 link = getattr(entry, "link", "")
-                raw_sum = getattr(entry, "summary", "") or ""
+                raw_sum = getattr(entry, "summary", "") or getattr(entry, "description", "") or ""
                 clean_sum = BeautifulSoup(raw_sum, "html.parser").get_text(" ", strip=True)
                 if title:
                     items.append(
@@ -38,7 +49,7 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
                             "source_type": SOURCE_NAME,
                             "title": title,
                             "url": link,
-                            "published_at": str(getattr(entry, "published", ""))[:16],
+                            "published_at": _format_entry_date(entry),
                             "summary": clean_sum[:900],
                             "points": 0,
                         }

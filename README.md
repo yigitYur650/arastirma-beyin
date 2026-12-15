@@ -92,6 +92,7 @@ arastirma-beyin/
 │   └── watchlist.yaml            # Tek satırla eklenen özel takip konuları
 ├── modules/
 │   ├── _template.yaml            # Yeni modül şablonu (yoksayılır)
+│   ├── community/                # Topluluk PR modül kataloğu (`manage.py use <id>`)
 │   └── example-ai-trends.yaml    # Başlangıç örnek modülü
 ├── src/
 │   ├── sources/                  # Tak-çıkar veri kaynağı eklentileri (_template.py dahil)
@@ -162,12 +163,16 @@ Başlangıçta yalnızca örnek olarak [example-ai-trends.yaml](modules/example-
    - Modül: [modules/\_template.yaml](modules/_template.yaml) -> `modules/<id>.yaml`
    - Kaynak: [src/sources/\_template.py](src/sources/_template.py) -> `src/sources/<kaynak>.py`
 
-Örnek modülü kapatmak ve mevcut yapıyı görmek için:
+Örnek modülü kapatmak, topluluk kataloğundan modül kurmak ve mevcut yapıyı görmek için:
 ```powershell
 .\.venv\Scripts\python.exe src\manage.py list
+.\.venv\Scripts\python.exe src\manage.py catalog
+.\.venv\Scripts\python.exe src\manage.py use ai-native-software
 .\.venv\Scripts\python.exe src\manage.py sources
 .\.venv\Scripts\python.exe src\manage.py disable example-ai-trends
 ```
+
+Kendi oluşturduğunuz modül veya kaynak eklentisini başkalarının da kullanabilmesi için Fork -> Pull Request açabilirsiniz (`modules/community/` altına veya `src/sources/` içine). Ayrıntılar için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 ---
 
@@ -175,7 +180,9 @@ Başlangıçta yalnızca örnek olarak [example-ai-trends.yaml](modules/example-
 
 | Komut | Açıklama |
 | :--- | :--- |
-| `.\.venv\Scripts\python.exe src\manage.py list` | Modülleri durum, sıklık ve son çalışma bilgisiyle listeler |
+| `.\.venv\Scripts\python.exe src\manage.py list` | Kurulu modülleri durum, sıklık ve son çalışma bilgisiyle listeler |
+| `.\.venv\Scripts\python.exe src\manage.py catalog` | Topluluk kataloğundaki (`modules/community/`) modülleri listeler |
+| `.\.venv\Scripts\python.exe src\manage.py use <id>` | Topluluk modülünü `modules/` altına kopyalayıp aktif eder |
 | `.\.venv\Scripts\python.exe src\manage.py sources` | Kayıtlı kaynak eklentilerini (`src/sources/`) listeler |
 | `.\.venv\Scripts\python.exe src\manage.py add "Konu"` | Yeni konu modülü `.yaml` dosyası oluşturur |
 | `.\.venv\Scripts\python.exe src\manage.py enable <id>` / `disable <id>` | Modülü aktif veya pasif yapar |

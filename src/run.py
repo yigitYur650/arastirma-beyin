@@ -1,8 +1,8 @@
 """Modüler 2. Beyin Ana Çalıştırma Motoru (`src/run.py`).
 
 CLI bayrakları:
-  --dry-run        İlk 2 aktif modül, kaynak başına max 3 öğe, max 2 web sorgusu; git/rclone/Telegram kapalı
-  --module <id>    Yalnızca belirtilen modülü çalıştırır
+  --dry-run        İlk 2 aktif modül, kaynak başına max 3 öğe, max 2 web sorgusu; push/rclone/Telegram/state kapalı
+  --module <id>    Yalnızca belirtilen modülü çalıştırır (genel inbox/cross_synthesis/DASHBOARD üzerine yazmaz)
   --force          Haftalık kilidi, biweekly aralığını ve checkpoint'i sıfırlayıp zorla çalıştırır
   --skip-fetch     İnternetten yeni veri çekmeden mevcut `data/raw/` verisini kullanır
   --test-telegram  `.env` Telegram kimlik bilgilerini tek yönlü test eder
@@ -35,6 +35,7 @@ from src.state_manager import (
 from src.synthesize import map_module_signals, reduce_module, run_cross_synthesis, run_module_web_search
 from src.utils import (
     DATA_RAW_DIR,
+    STATE_DIR,
     ensure_dirs,
     get_iso_week,
     load_all_modules,
@@ -78,6 +79,12 @@ def run_pipeline(args: argparse.Namespace) -> int:
     all_modules = load_all_modules(include_archived=False)
     last_runs = load_module_last_runs()
 
+    if args.module:
+        known_ids = {m["id"] for m in all_modules}
+        if args.module not in known_ids:
+            print(f"[HATA] Bilinmeyen modül ID: '{args.module}'. Mevcut modüller: {sorted(known_ids)}")
+            return 1
+
     if not args.dry_run and not args.force and not args.module and is_week_locked(week):
         print(f"[LOCK] {week} haftası zaten başarıyla tamamlandı (`state/last_run_week.txt`). Çıkılıyor.")
         return 0
@@ -109,14 +116,36 @@ def run_pipeline(args: argparse.Namespace) -> int:
     if args.force:
         checkpoint.reset()
 
-    db = SeenDatabase()
+    db_path = (STATE_DIR / "seen_dryrun.db") if args.dry_run else (STATE_DIR / "seen.db")
+    db = SeenDatabase(db_path=db_path)
 
     try:
-        # 1. INBOX
-        if not checkpoint.is_step_done("inbox"):
+        # 1. INBOX (--module tekil modülde genel inbox boşaltılmaz)
+        if args.module:
+            routed_inbox: dict[str, list[dict[str, Any]]] = {m["id"]: [] for m in target_modules}
+            checkpoint.mark_step_done("inbox", True)
+            print("\n[1/7] --module modu aktif; genel brain/inbox/ korundu.")
+        elif not checkpoint.is_step_done("inbox"):
             print("\n[1/7] brain/inbox/ taranıyor...")
-            routed_inbox = process_inbox(target_modules, week=week, agy_cfg=global_cfg)
-            checkpoint.data["inbox_routed"] = routed_inbox
+            existing_routed = checkpoint.data.get("inbox_routed") or {m["id"]: [] for m in target_modules}
+            seen_inbox_files = set(checkpoint.data.get("inbox_processed_files") or [])
+
+            def _on_inbox_item(fname: str, tgt_id: str, item: dict[str, Any]) -> None:
+                existing_routed.setdefault(tgt_id, []).append(item)
+                seen_inbox_files.add(fname)
+                checkpoint.data["inbox_routed"] = existing_routed
+                checkpoint.data["inbox_processed_files"] = sorted(seen_inbox_files)
+                checkpoint.save()
+
+            process_inbox(
+                target_modules,
+                week=week,
+                agy_cfg=global_cfg,
+                dry_run=args.dry_run,
+                processed_files=seen_inbox_files,
+                on_file_processed=_on_inbox_item,
+            )
+            routed_inbox = existing_routed
             checkpoint.mark_step_done("inbox", True)
         else:
             print("\n[1/7] inbox adımı checkpoint'ten yüklendi.")
@@ -126,11 +155,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
         if not checkpoint.is_step_done("fetch"):
             print("\n[2/7] Kaynaklardan veri toplanıyor...")
             fetched_map: dict[str, Any] = checkpoint.data.get("fetched_modules", {})
+            raw_suffix = "_dryrun" if args.dry_run else ""
             for mod in target_modules:
                 mod_id = mod["id"]
                 if mod_id in fetched_map and not args.force:
                     continue
-                raw_file = DATA_RAW_DIR / f"{week}_{mod_id}.json"
+                raw_file = DATA_RAW_DIR / f"{week}_{mod_id}{raw_suffix}.json"
+                if not raw_file.exists() and args.dry_run:
+                    raw_file = DATA_RAW_DIR / f"{week}_{mod_id}.json"
                 if args.skip_fetch and raw_file.exists():
                     print(f"  [SKIP-FETCH] Mevcut ham veri yüklendi: {raw_file.name}")
                     fetched_map[mod_id] = load_json(raw_file)
@@ -187,12 +219,11 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
             for mod in target_modules:
                 mod_id = mod["id"]
-                if mod_id in web_map:
-                    used = int(web_map[mod_id].get("queries_executed") or 0)
-                    remaining_budget = max(0, remaining_budget - used)
-                    continue
                 mod_cap = 1 if args.dry_run else int(mod.get("max_web_queries", 3))
                 budget = min(mod_cap, remaining_budget)
+                if mod_id in web_map:
+                    remaining_budget = max(0, remaining_budget - budget)
+                    continue
                 print(f"  [WEB] `{mod_id}` (bütçe: {budget} sorgu)...")
                 web_res = run_module_web_search(mod, mapped_map.get(mod_id, {}), watchlist, budget, global_cfg)
                 web_map[mod_id] = web_res
@@ -222,7 +253,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
                     global_cfg=global_cfg,
                 )
                 reduced_map[mod_id] = reduced_res
-                save_module_last_run(mod_id, week)
+                if not args.dry_run:
+                    save_module_last_run(mod_id, week)
                 checkpoint.data["reduced_modules"] = reduced_map
                 checkpoint.save()
             checkpoint.mark_step_done("reduce", True)
@@ -230,7 +262,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
             print("\n[5/7] reduce adımı checkpoint'ten yüklendi.")
             reduced_map = checkpoint.data.get("reduced_modules", {})
 
-        # 6. CROSS SYNTHESIS
+        # 6. CROSS SYNTHESIS (--module tekil modülde genel çapraz sentez/DASHBOARD ezilmez)
+        if args.module:
+            print("\n[6/7] --module modu aktif; genel çapraz sentez ve DASHBOARD korundu.")
+            checkpoint.mark_step_done("cross_synthesis", True)
+            checkpoint.mark_step_done("publish", True)
+            print(f"\n[TAMAM] `{args.module}` tek modül çalıştırması tamamlandı.")
+            return 0
+
         if not checkpoint.is_step_done("cross_synthesis"):
             print("\n[6/7] Modüller arası çapraz sentez üretiliyor (agy -p)...")
             module_outputs = [reduced_map[m["id"]] for m in target_modules if m["id"] in reduced_map]
@@ -256,7 +295,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
         )
         checkpoint.mark_step_done("publish", True)
 
-        if not args.dry_run and not args.module:
+        if not args.dry_run:
             mark_week_completed(week)
             print(f"\n[TAMAM] {week} haftalık kilidi işaretlendi.")
         else:
@@ -280,8 +319,11 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Modüler 2. Beyin ve Otonom Sektör Kırılma Motoru")
-    parser.add_argument("--dry-run", action="store_true", help="İlk 2 modül, kaynak başı 3 öğe, max 2 web sorgusu; push/rclone/Telegram kapalı")
+    parser.add_argument("--dry-run", action="store_true", help="İlk 2 modül, kaynak başı 3 öğe, max 2 web sorgusu; push/rclone/Telegram/state kapalı")
     parser.add_argument("--module", type=str, default=None, help="Sadece belirtilen modül ID'sini çalıştır")
     parser.add_argument("--force", action="store_true", help="Haftalık kilidi ve checkpoint'i yoksayıp zorla çalıştır")
     parser.add_argument("--skip-fetch", action="store_true", help="Yeni veri çekmeden mevcut data/raw/ dosyalarını kullan")

@@ -10,8 +10,10 @@
 
 $ErrorActionPreference = "Stop"
 
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
 
@@ -22,7 +24,12 @@ function Find-SystemPython {
     $candidates = @()
     $localPyDir = Join-Path $env:LOCALAPPDATA "Programs\Python"
     if (Test-Path $localPyDir) {
-        $dirs = Get-ChildItem -Path $localPyDir -Directory -Filter "Python3*" | Sort-Object Name -Descending
+        $dirs = Get-ChildItem -Path $localPyDir -Directory -Filter "Python3*" | Sort-Object {
+            $verNum = $_.Name -replace '[^0-9]', ''
+            if ($verNum.Length -ge 2) {
+                [int]$verNum.Substring(0, 1) * 100 + [int]$verNum.Substring(1)
+            } else { 0 }
+        } -Descending
         foreach ($d in $dirs) {
             $exe = Join-Path $d.FullName "python.exe"
             if (Test-Path $exe) { $candidates += $exe }
@@ -51,7 +58,7 @@ function Find-SystemPython {
     return $null
 }
 
-Write-Output "=== Modüler 2. Beyin — Kurulum Başlıyor ==="
+Write-Output "=== Modüler 2. Beyin - Kurulum Başlıyor ==="
 
 $VenvPython = Join-Path $RootDir ".venv\Scripts\python.exe"
 if (-not (Test-Path $VenvPython)) {
@@ -65,8 +72,12 @@ if (-not (Test-Path $VenvPython)) {
     $venvArgs = @()
     $venvArgs += $pyInfo.Prefix
     $venvArgs += @("-m", "venv", ".venv")
+    $prevErrPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     & $pyInfo.Exe @venvArgs
-    if ($LASTEXITCODE -ne 0) {
+    $venvExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevErrPref
+    if ($venvExit -ne 0) {
         Write-Error ".venv oluşturulamadı."
         exit 1
     }
@@ -93,10 +104,17 @@ if (-not (Test-Path $EnvFile) -and (Test-Path $EnvExample)) {
     Write-Output "[BİLGİ] .env dosyası .env.example üzerinden oluşturuldu. Telegram için içini doldurun."
 }
 
-$AgyExe = Join-Path $env:USERPROFILE ".gemini\bin\agy.exe"
-if (-not (Test-Path $AgyExe)) {
+$agyCandidates = @(
+    (Join-Path $env:USERPROFILE ".gemini\bin\agy.exe"),
+    (Join-Path $env:USERPROFILE ".gemini\bin\agy.cmd"),
+    (Join-Path $env:USERPROFILE ".gemini\antigravity\bin\agy.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Antigravity\bin\agy.exe"),
+    (Join-Path $env:LOCALAPPDATA "Programs\Antigravity\bin\agy.cmd")
+)
+$AgyExe = $agyCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $AgyExe) {
     $AgyCmd = Get-Command agy -ErrorAction SilentlyContinue
-    if ($AgyCmd) { $AgyExe = $AgyCmd.Source } else { $AgyExe = $null }
+    if ($AgyCmd) { $AgyExe = $AgyCmd.Source }
 }
 
 if ($AgyExe) {
@@ -117,7 +135,7 @@ if ($AgyExe) {
 Write-Output ""
 Write-Output "=== Kurulum Tamamlandı! Sonraki Adımlar ==="
 Write-Output "1. Telegram için .env dosyasını doldurun ve test edin: .\.venv\Scripts\python.exe src\run.py --test-telegram"
-Write-Output "2. Modülleri görün / yeni ekleyin: .\.venv\Scripts\python.exe src\manage.py list"
+Write-Output "2. Modülleri görün / topluluktan kurun: .\.venv\Scripts\python.exe src\manage.py catalog"
 Write-Output "3. Hızlı test çalıştırın: .\.venv\Scripts\python.exe src\run.py --dry-run"
 Write-Output "4. Pazartesi otomasyonu kurun: powershell -ExecutionPolicy Bypass -File scripts\install_task_scheduler.ps1"
 exit 0

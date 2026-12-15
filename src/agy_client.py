@@ -11,17 +11,18 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
-QUOTA_KEYWORDS = (
-    "quota",
-    "rate limit",
-    "limit exceeded",
-    "exhausted",
-    "too many requests",
-    "resource_exhausted",
-    "429",
+QUOTA_PATTERNS = (
+    re.compile(r"\bquota\b", re.IGNORECASE),
+    re.compile(r"\brate[\s_-]*limit(?:ed|s)?\b", re.IGNORECASE),
+    re.compile(r"\blimit exceeded\b", re.IGNORECASE),
+    re.compile(r"\bexhausted\b", re.IGNORECASE),
+    re.compile(r"\btoo many requests\b", re.IGNORECASE),
+    re.compile(r"\bresource_exhausted\b", re.IGNORECASE),
+    re.compile(r"\b429\b"),
 )
 
 
@@ -40,8 +41,10 @@ def find_agy_executable() -> str:
         return found
     candidates = [
         Path.home() / ".gemini" / "bin" / "agy.exe",
+        Path.home() / ".gemini" / "bin" / "agy.cmd",
         Path.home() / ".gemini" / "antigravity" / "bin" / "agy.exe",
         Path.home() / "AppData" / "Local" / "Programs" / "Antigravity" / "bin" / "agy.exe",
+        Path.home() / "AppData" / "Local" / "Programs" / "Antigravity" / "bin" / "agy.cmd",
     ]
     for candidate in candidates:
         if candidate.exists():
@@ -61,8 +64,8 @@ def _utf8_env() -> dict[str, str]:
 
 def check_agy_session() -> tuple[bool, str]:
     """`agy usage` ile oturumun açık ve kotanın erişilebilir olduğunu doğrular."""
-    agy_exe = find_agy_executable()
     try:
+        agy_exe = find_agy_executable()
         proc = subprocess.run(
             [agy_exe, "usage"],
             stdin=subprocess.DEVNULL,
@@ -107,42 +110,35 @@ def _extract_json_payload(raw_text: str) -> Any:
     except json.JSONDecodeError:
         pass
 
-    # 2. Markdown kod bloğu içindeki JSON'u dene
+    # 2. Yalnızca dıştaki markdown kod bloğu sarmalayıcısını dene (JSON içindeki iç bloklara dokunma)
+    first_brace = min((i for i in (text.find("{"), text.find("[")) if i != -1), default=-1)
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.IGNORECASE)
-    if fence_match:
+    if fence_match and (first_brace == -1 or fence_match.start() < first_brace):
         fenced = fence_match.group(1).strip()
         try:
             return json.loads(fenced)
         except json.JSONDecodeError:
             text = fenced
 
-    # 3. En dıştaki { ... } veya [ ... ] bloğunu yakala
-    first_obj = text.find("{")
-    first_arr = text.find("[")
-    candidates: list[tuple[int, str, str]] = []
-    if first_obj != -1:
-        candidates.append((first_obj, "{", "}"))
-    if first_arr != -1:
-        candidates.append((first_arr, "[", "]"))
-    candidates.sort(key=lambda item: item[0])
-
-    for start_idx, open_ch, close_ch in candidates:
-        end_idx = text.rfind(close_ch)
-        if end_idx > start_idx:
-            snippet = text[start_idx : end_idx + 1]
+    # 3. JSONDecoder.raw_decode ile ilk geçerli { ... } veya [ ... ] nesnesini yakala
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(text):
+        if ch in ("{", "["):
             try:
-                return json.loads(snippet)
+                obj, _ = decoder.raw_decode(text[idx:])
+                return obj
             except json.JSONDecodeError:
-                pass
+                continue
 
     raise ValueError(f"Yanıt geçerli JSON biçiminde değil: {text[:300]}...")
 
 
-def _is_quota_failure(returncode: int, combined_text: str) -> bool:
+def _is_quota_failure(returncode: int, error_text: str) -> bool:
     if returncode == 3:
         return True
-    lower = combined_text.lower()
-    return any(kw in lower for kw in QUOTA_KEYWORDS)
+    if returncode == 0 or not error_text:
+        return False
+    return any(rx.search(error_text) for rx in QUOTA_PATTERNS)
 
 
 def _run_agy_raw(
@@ -167,6 +163,8 @@ def _run_agy_raw(
     ]
     if enable_web_search:
         cmd.extend(["--mode", "auto"])
+    else:
+        cmd.append("--sandbox")
     if model:
         cmd.extend(["--model", model])
     if effort:
@@ -174,16 +172,19 @@ def _run_agy_raw(
     cmd.extend(["-p", safe_prompt])
 
     try:
-        proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout + 30,
-            env=_utf8_env(),
-        )
+        # Prompt enjeksiyonuna karşı .env içeren proje kökü yerine izole boş geçici dizinde çalıştır
+        with tempfile.TemporaryDirectory() as isolated_cwd:
+            proc = subprocess.run(
+                cmd,
+                cwd=isolated_cwd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout + 30,
+                env=_utf8_env(),
+            )
     except subprocess.TimeoutExpired as exc:
         raise AgyExecutionError(f"`agy -p` {timeout}s içinde yanıt vermedi (zaman aşımı).") from exc
     except OSError as exc:
@@ -193,12 +194,11 @@ def _run_agy_raw(
     stderr = (proc.stderr or "").strip()
     combined = f"{stdout}\n{stderr}"
 
-    if _is_quota_failure(proc.returncode, combined):
-        raise AgyQuotaError(
-            f"Antigravity CLI kota/hız sınırı hatası (exit={proc.returncode}): {combined[:500]}"
-        )
-
     if proc.returncode != 0:
+        if _is_quota_failure(proc.returncode, combined):
+            raise AgyQuotaError(
+                f"Antigravity CLI kota/hız sınırı hatası (exit={proc.returncode}): {combined[:500]}"
+            )
         raise AgyExecutionError(
             f"`agy -p` hata kodu {proc.returncode} ile sonlandı: {combined[:600]}"
         )
@@ -210,7 +210,6 @@ def _run_agy_raw(
     try:
         envelope = json.loads(stdout)
     except json.JSONDecodeError:
-        # Bazen CLI log satırları stdout'a karışabilir; son JSON satırını dene
         lines = [ln.strip() for ln in stdout.splitlines() if ln.strip()]
         envelope = None
         for ln in reversed(lines):
@@ -227,12 +226,14 @@ def _run_agy_raw(
         status = str(envelope.get("status", "")).upper()
         if status and status not in ("SUCCESS", "OK"):
             msg = str(envelope.get("error") or envelope.get("response") or envelope)
-            if _is_quota_failure(proc.returncode, msg):
+            if any(rx.search(msg) for rx in QUOTA_PATTERNS):
                 raise AgyQuotaError(f"Antigravity CLI kota/durum hatası: {msg[:400]}")
             raise AgyExecutionError(f"`agy` başarısız durum döndürdü ({status}): {msg[:400]}")
         response_text = envelope.get("response")
         if isinstance(response_text, str):
             return response_text.strip()
+        if response_text is not None:
+            return json.dumps(response_text, ensure_ascii=False)
         return json.dumps(envelope, ensure_ascii=False)
 
     return stdout
@@ -262,11 +263,10 @@ def call_agy(
     try:
         return _extract_json_payload(response_text)
     except ValueError:
-        # Tek seferlik sıkı JSON onarım çağrısı
         repair_prompt = (
             "Aşağıdaki içeriği HİÇBİR ek açıklama, markdown kod bloğu veya ön söz olmadan "
             "yalnızca geçerli, ayrıştırılabilir tek bir JSON nesnesine/dizisine dönüştür:\n\n"
-            + response_text[:16000]
+            + response_text[:20000]
         )
         repaired = _run_agy_raw(
             prompt=repair_prompt,

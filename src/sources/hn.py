@@ -18,8 +18,8 @@ def fetch(source_cfg: dict[str, Any], ctx: FetchContext) -> list[dict[str, Any]]
     if not source_cfg.get("enabled"):
         return []
     queries = source_cfg.get("queries") or [""]
-    min_points = int(source_cfg.get("min_points") or 15)
-    days_back = int(source_cfg.get("days_back") or 7)
+    min_points = int(source_cfg["min_points"]) if source_cfg.get("min_points") is not None else 15
+    days_back = int(source_cfg["days_back"]) if source_cfg.get("days_back") is not None else 7
     cutoff_ts = int((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days_back)).timestamp())
 
     items: list[dict[str, Any]] = []

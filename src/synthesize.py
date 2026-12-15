@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from typing import Any
 
 from .agy_client import call_agy
@@ -154,6 +155,15 @@ def run_module_web_search(
     return {"queries_executed": query_budget, "findings": []}
 
 
+def _truncate_markdown_by_words(text: str, max_words: int) -> str:
+    """Satır sonlarını, frontmatter'ı ve Markdown başlıklarını koruyarak kelime sınırına indirger."""
+    matches = list(re.finditer(r"\S+", text or ""))
+    if len(matches) <= max_words:
+        return text
+    cutoff = matches[max_words - 1].end()
+    return text[:cutoff].rstrip() + "\n\n<!-- Kelime tavanı nedeniyle kısaltıldı -->\n"
+
+
 def _enforce_living_word_limit(
     living_md: str,
     max_words: int,
@@ -165,10 +175,10 @@ def _enforce_living_word_limit(
         return living_md
 
     prompt = (
-        f"Aşağıdaki `{module_name}` yaşayan bilgi dokümanını (living-knowledge.md) bilgi yoğunluğunu "
+        f"Aşağıdaki `{module_name}` Ana Bilgi dokümanını bilgi yoğunluğunu, `[[...]]` wikilinklerini "
         f"ve kanıt linklerini `(YYYY-MM-DD, URL)` koruyarak SIKI BİÇİMDE en fazla {max_words - 120} kelimeye sıkıştır. "
         "Düz `##` ve `###` başlıklar kullan, ek açıklama yazma, yalnızca sıkıştırılmış Markdown metnini döndür:\n\n"
-        + living_md[:18000]
+        + living_md[:20500]
     )
     try:
         compressed = call_agy(
@@ -184,8 +194,7 @@ def _enforce_living_word_limit(
     except Exception:
         pass
 
-    words = living_md.split()
-    return " ".join(words[:max_words]) + "\n\n<!-- Kelime tavanı nedeniyle kısaltıldı -->\n"
+    return _truncate_markdown_by_words(living_md, max_words)
 
 
 def update_concept_hubs(
@@ -254,8 +263,12 @@ def reduce_module(
     weekly_link = f"[[{wikilink_stem(weekly_rel)}|{date_label} - {module_name}]]"
 
     prev_living_src = living_path if living_path.exists() else legacy_living_path
-    existing_living = read_text(prev_living_src)[:7000] if prev_living_src.exists() else "(Henüz yok — ilk kurulum)"
+    existing_living = read_text(prev_living_src)[:9000] if prev_living_src.exists() else "(Henüz yok — ilk kurulum)"
     existing_theses = load_json(theses_path, default={"window_weeks": window_weeks, "theses": []})
+    compact_theses = {
+        "window_weeks": existing_theses.get("window_weeks", window_weeks) if isinstance(existing_theses, dict) else window_weeks,
+        "theses": (existing_theses.get("theses", []) if isinstance(existing_theses, dict) else [])[:10],
+    }
 
     prompt = (
         "Sen bir 2. Beyin bilgi mimarısın. Aşağıdaki modül için haftalık rapor, 4 haftalık tez hafızası, "
@@ -263,11 +276,11 @@ def reduce_module(
         f"Hafta: {week} ({date_label})\n"
         f"Modül: {module_name} (`{module_id}`)\n"
         f"Analiz Merceği:\n{module_cfg.get('synthesis_lens', '')}\n\n"
-        f"1) Map Sinyalleri:\n{json.dumps(map_result, ensure_ascii=False)[:6500]}\n\n"
-        f"2) Canlı Web Bulguları:\n{json.dumps(web_result, ensure_ascii=False)[:3500]}\n\n"
-        f"3) Kullanıcı Inbox Notları:\n{json.dumps(inbox_items, ensure_ascii=False)[:2500]}\n\n"
-        f"4) Mevcut Ana Bilgi:\n{existing_living[:4500]}\n\n"
-        f"5) Mevcut theses.json:\n{json.dumps(existing_theses, ensure_ascii=False)[:2500]}\n\n"
+        f"1) Map Sinyalleri:\n{json.dumps(map_result, ensure_ascii=False)[:5200]}\n\n"
+        f"2) Canlı Web Bulguları:\n{json.dumps(web_result, ensure_ascii=False)[:2600]}\n\n"
+        f"3) Kullanıcı Inbox Notları:\n{json.dumps(inbox_items, ensure_ascii=False)[:2000]}\n\n"
+        f"4) Mevcut Ana Bilgi:\n{existing_living[:6500]}\n\n"
+        f"5) Mevcut theses.json:\n{json.dumps(compact_theses, ensure_ascii=False)[:2400]}\n\n"
         "Zorunlu Kurallar:\n"
         "- `weekly_markdown`: YAML frontmatter (`module`, `week`, `generated_at`, `tags`) içersin; yalnızca düz `##` ve `###` başlıkları kullansın; HER iddianın sonunda `(YYYY-MM-DD, URL)` kanıtı bulunsun; varsa inbox notlarıyla dış sinyalleri çapraz sentezleyen bölüm ve `.edu.tr` DOI okuma listesi içersin.\n"
         f"- `living_knowledge_markdown`: En fazla {max_words} kelime olsun (tavanı kesinlikle aşma!). NotebookLM ve Obsidian için temiz düz `##` / `###` yapısında güncel tezleri ve kanıtları özetlesin; haftalık rapor bağlantısı olarak `{weekly_link}` wikilink'ini ekle.\n"
@@ -335,7 +348,9 @@ def reduce_module(
         write_text(changelog_path, prev_log.rstrip() + f"\n\n## {date_label} ({week})\n\n{changelog_entry}\n")
 
     updated_theses = result.get("updated_theses")
-    if not isinstance(updated_theses, dict):
+    if isinstance(updated_theses, list):
+        updated_theses = {"window_weeks": window_weeks, "theses": updated_theses}
+    elif not isinstance(updated_theses, dict):
         updated_theses = existing_theses
     save_json(theses_path, updated_theses)
 
@@ -367,6 +382,7 @@ def run_cross_synthesis(
     brief_rel = f"_cross_synthesis/{brief_name}"
     date_label = format_week_tr(week)
 
+    per_mod_excerpt = max(650, min(2200, 11000 // max(1, len(module_outputs))))
     modules_digest = json.dumps(
         [
             {
@@ -376,7 +392,7 @@ def run_cross_synthesis(
                 "key_concepts": m.get("key_concepts", []),
                 "weekly_highlights": m.get("weekly_highlights", []),
                 "institutional_papers": m.get("institutional_papers", []),
-                "weekly_excerpt": m.get("weekly_excerpt", "")[:2200],
+                "weekly_excerpt": m.get("weekly_excerpt", "")[:per_mod_excerpt],
             }
             for m in module_outputs
         ],
@@ -399,7 +415,7 @@ def run_cross_synthesis(
         f"Hafta: {week} ({date_label})\n"
         f"GitHub Linki: {github_url}\n"
         f"Drive/NotebookLM Linki: {drive_url}\n\n"
-        f"Modül Çıktıları:\n{modules_digest[:14000]}\n\n"
+        f"Modül Çıktıları:\n{modules_digest[:15500]}\n\n"
         "Kurallar:\n"
         + bridge_rule
         + "- `cross_brief_markdown`: YAML frontmatter, düz `##`/`###` başlıklar, her modülün `living_wikilink` bağlantısı ve `(YYYY-MM-DD, URL)` kanıtları içersin.\n"

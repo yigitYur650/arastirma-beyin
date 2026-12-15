@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Google Drive (`gdrive:`) rclone bağlantısını kurar ve 2. Beyin özetlerini eşitler.
 .DESCRIPTION
@@ -14,11 +14,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $OutputEncoding = [System.Text.Encoding]::UTF8
+} catch {}
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $BrainDir = Join-Path $RootDir "brain"
+$RemotePrefix = if ($RemoteTarget -match "^([^:]+:)") { $Matches[1] } else { "gdrive:" }
+$RemoteAlias = $RemotePrefix.TrimEnd(":")
 
 $RcloneExe = $null
 $RcloneCmd = Get-Command rclone -ErrorAction SilentlyContinue
@@ -36,32 +40,42 @@ if (-not $RcloneExe) {
     exit 1
 }
 
-$remotes = & $RcloneExe listremotes
-if ($remotes -notcontains "gdrive:") {
-    Write-Output "Google Drive ('gdrive:') uzak hedefi oluşturuluyor..."
+$prevErrPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$remotes = & $RcloneExe listremotes 2>$null
+$ErrorActionPreference = $prevErrPref
+
+if ($remotes -notcontains $RemotePrefix) {
+    Write-Output "Google Drive ('$RemotePrefix') uzak hedefi oluşturuluyor..."
+    $ErrorActionPreference = "Continue"
     if ($ClientId -and $ClientSecret) {
-        & $RcloneExe config create gdrive drive client_id $ClientId client_secret $ClientSecret
+        & $RcloneExe config create $RemoteAlias drive client_id $ClientId client_secret $ClientSecret
     } else {
         Write-Warning "Özel -ClientId verilmedi. Google ortak istemcide 403 rate_limit_exceeded verirse README'deki kendi Google Cloud Client ID adımlarını kullanın."
-        & $RcloneExe config create gdrive drive
+        & $RcloneExe config create $RemoteAlias drive
     }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "rclone Google Drive yapılandırması başarısız oldu (exit=$LASTEXITCODE)."
-        exit $LASTEXITCODE
+    $cfgExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevErrPref
+    if ($cfgExit -ne 0) {
+        Write-Error "rclone Google Drive yapılandırması başarısız oldu (exit=$cfgExit)."
+        exit $cfgExit
     }
 }
 
 Write-Output "Özet dosyalar Google Drive'a eşitleniyor -> $RemoteTarget"
+$ErrorActionPreference = "Continue"
 & $RcloneExe copy $BrainDir $RemoteTarget `
     --include "DASHBOARD.md" `
     --include "*/*- Ana Bilgi.md" `
     --include "*/living-knowledge.md" `
     --include "_cross_synthesis/**" `
     --include "_kavramlar/**"
+$copyExit = $LASTEXITCODE
+$ErrorActionPreference = $prevErrPref
 
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "rclone eşitleme hatası (exit=$LASTEXITCODE)."
-    exit $LASTEXITCODE
+if ($copyExit -ne 0) {
+    Write-Error "rclone eşitleme hatası (exit=$copyExit)."
+    exit $copyExit
 }
 
 Write-Output "[OK] Google Drive klasörü güncellendi: $RemoteTarget"

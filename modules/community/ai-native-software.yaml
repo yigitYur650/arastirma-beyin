@@ -1,0 +1,67 @@
+id: "ai-native-software"
+name: "AI-Native Yazılım ve Otonom Mühendislik"
+enabled: false
+cadence: "weekly"
+max_web_queries: 4
+
+focus_keywords:
+  - "agentic coding"
+  - "autonomous software engineering"
+  - "coding agent"
+  - "self-healing"
+  - "formal verification"
+  - "sandbox"
+  - "model context protocol"
+  - "mcp"
+  - "evals"
+  - "swe-bench"
+  - "devtools"
+  - "multi-agent"
+
+exclude_keywords:
+  - "crypto"
+  - "airdrop"
+  - "nft"
+  - "meme coin"
+
+sources:
+  arxiv:
+    enabled: true
+    categories: ["cs.SE", "cs.AI", "cs.PL", "cs.MA"]
+    query: "autonomous coding agent OR formal verification OR self-healing software OR MCP sandbox"
+    days_back: 21
+  openalex:
+    enabled: true
+    queries:
+      - "autonomous software engineering agent"
+      - "formal verification large language model code"
+    days_back: 45
+  semantic_scholar:
+    enabled: true
+    queries:
+      - "agentic software engineering evaluation sandbox"
+    days_back: 60
+  hn:
+    enabled: true
+    queries:
+      - "coding agent"
+      - "MCP"
+      - "AI devtools"
+    min_points: 15
+    days_back: 7
+  reddit_rss:
+    enabled: true
+    subreddits: ["LocalLLaMA", "ClaudeAI"]
+  github_trending:
+    enabled: true
+    languages: ["python", "typescript", "rust"]
+  yc_rfs:
+    enabled: false
+  extra_rss:
+    enabled: false
+    urls: []
+
+synthesis_lens: |
+  "Yazılımı yazılımda kullanma" kırılmasını merkeze al:
+  - Self-healing mimariler, formal doğrulama + LLM birleşimleri, microVM/sandbox izolasyonu, MCP ve gerçekçi evals bulgularını öne çıkar.
+  - ArXiv makalelerindeki "Limitations / Future Work / Threats to Validity" bölümlerini kullanarak yeni AI-native DevTools ürün açıklarını belirt.
