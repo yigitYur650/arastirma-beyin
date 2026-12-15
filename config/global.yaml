@@ -1,0 +1,28 @@
+# Modüler 2. Beyin — Küresel Sistem Ayarları (Varsayılan Şablon)
+
+# Sentez raporlarının dili ("tr" veya "en")
+language: "tr"
+
+# Tüm aktif modüller arasında haftalık toplam canlı web arama tavanı
+max_weekly_web_queries: 12
+
+# Her modülün living-knowledge.md dosyası için maksimum kelime sınırı
+living_knowledge_max_words: 1800
+
+# Opsiyonel Google Drive / NotebookLM rclone hedefi (ör. "gdrive:NotebookLM/SecondBrain")
+# Boş bırakılırsa Drive senkronizasyonu atlanır.
+rclone_remote: ""
+
+# Kokpit ve Telegram kartında gösterilecek isteğe bağlı referans linkleri
+github_repo_url: ""
+drive_folder_url: ""
+
+# Yerel Antigravity CLI (`agy -p`) ayarları (ücretli LLM API anahtarı kullanılmaz)
+agy_model: ""
+agy_effort: "medium"
+agy_timeout_seconds: 180
+
+# Veri toplama ve hafıza sınırları
+max_items_per_source: 15
+arxiv_pdf_max_papers: 5
+theses_window_weeks: 4

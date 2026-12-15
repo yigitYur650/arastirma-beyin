@@ -1,0 +1,294 @@
+"""Modüler 2. Beyin Ana Çalıştırma Motoru (`src/run.py`).
+
+CLI bayrakları:
+  --dry-run        İlk 2 aktif modül, kaynak başına max 3 öğe, max 2 web sorgusu; git/rclone/Telegram kapalı
+  --module <id>    Yalnızca belirtilen modülü çalıştırır
+  --force          Haftalık kilidi, biweekly aralığını ve checkpoint'i sıfırlayıp zorla çalıştırır
+  --skip-fetch     İnternetten yeni veri çekmeden mevcut `data/raw/` verisini kullanır
+  --test-telegram  `.env` Telegram kimlik bilgilerini tek yönlü test eder
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any
+
+# Doğrudan `python src/run.py` çağrılarını destekle
+if __package__ is None or __package__ == "":
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.agy_client import AgyExecutionError, AgyQuotaError, check_agy_session
+from src.db import SeenDatabase
+from src.fetchers import fetch_module_sources
+from src.inbox_processor import process_inbox
+from src.publishers import send_telegram_alert, send_telegram_brief, sync_rclone, test_telegram, update_dashboard
+from src.state_manager import (
+    RunCheckpoint,
+    is_week_locked,
+    load_module_last_runs,
+    mark_week_completed,
+    save_module_last_run,
+    should_run_module,
+)
+from src.synthesize import map_module_signals, reduce_module, run_cross_synthesis, run_module_web_search
+from src.utils import (
+    DATA_RAW_DIR,
+    ensure_dirs,
+    get_iso_week,
+    load_all_modules,
+    load_global_config,
+    load_json,
+    load_watchlist,
+)
+
+
+def _select_target_modules(
+    all_modules: list[dict[str, Any]],
+    last_runs: dict[str, str],
+    week: str,
+    only_module: str | None,
+    force: bool,
+    dry_run: bool,
+) -> list[dict[str, Any]]:
+    selected: list[dict[str, Any]] = []
+    for mod in all_modules:
+        if only_module and mod["id"] != only_module:
+            continue
+        due, reason = should_run_module(mod, week, last_runs, force=force or bool(only_module))
+        if due:
+            selected.append(mod)
+        else:
+            print(f"  [ATLA] `{mod['id']}` çalıştırılmıyor ({reason}).")
+    if dry_run and len(selected) > 2:
+        print(f"  [DRY-RUN] Modül sayısı 2 ile sınırlandı: {[m['id'] for m in selected[:2]]}")
+        selected = selected[:2]
+    return selected
+
+
+def run_pipeline(args: argparse.Namespace) -> int:
+    ensure_dirs()
+    if args.test_telegram:
+        return test_telegram()
+
+    week = get_iso_week()
+    global_cfg = load_global_config()
+    watchlist = load_watchlist()
+    all_modules = load_all_modules(include_archived=False)
+    last_runs = load_module_last_runs()
+
+    if not args.dry_run and not args.force and not args.module and is_week_locked(week):
+        print(f"[LOCK] {week} haftası zaten başarıyla tamamlandı (`state/last_run_week.txt`). Çıkılıyor.")
+        return 0
+
+    agy_ok, agy_info = check_agy_session()
+    if not agy_ok:
+        msg = f"Antigravity CLI (`agy`) oturum doğrulaması başarısız: {agy_info}"
+        print(f"[HATA] {msg}")
+        if not args.dry_run:
+            send_telegram_alert(f"⚠️ 2. Beyin Durdu ({week}): {msg}")
+        return 3
+
+    target_modules = _select_target_modules(
+        all_modules=all_modules,
+        last_runs=last_runs,
+        week=week,
+        only_module=args.module,
+        force=args.force,
+        dry_run=args.dry_run,
+    )
+    if not target_modules:
+        print("[BİLGİ] Bu çalıştırmada işlenecek aktif modül yok.")
+        return 0
+
+    print(f"=== 2. Beyin Motoru Başladı | Hafta: {week} | Dry-Run: {args.dry_run} ===")
+    print(f"Hedef Modüller: {[m['id'] for m in target_modules]}")
+
+    checkpoint = RunCheckpoint(week=week, dry_run=args.dry_run)
+    if args.force:
+        checkpoint.reset()
+
+    db = SeenDatabase()
+
+    try:
+        # 1. INBOX
+        if not checkpoint.is_step_done("inbox"):
+            print("\n[1/7] brain/inbox/ taranıyor...")
+            routed_inbox = process_inbox(target_modules, week=week, agy_cfg=global_cfg)
+            checkpoint.data["inbox_routed"] = routed_inbox
+            checkpoint.mark_step_done("inbox", True)
+        else:
+            print("\n[1/7] inbox adımı checkpoint'ten yüklendi.")
+            routed_inbox = checkpoint.data.get("inbox_routed", {})
+
+        # 2. FETCH
+        if not checkpoint.is_step_done("fetch"):
+            print("\n[2/7] Kaynaklardan veri toplanıyor...")
+            fetched_map: dict[str, Any] = checkpoint.data.get("fetched_modules", {})
+            for mod in target_modules:
+                mod_id = mod["id"]
+                if mod_id in fetched_map and not args.force:
+                    continue
+                raw_file = DATA_RAW_DIR / f"{week}_{mod_id}.json"
+                if args.skip_fetch and raw_file.exists():
+                    print(f"  [SKIP-FETCH] Mevcut ham veri yüklendi: {raw_file.name}")
+                    fetched_map[mod_id] = load_json(raw_file)
+                else:
+                    print(f"  [FETCH] `{mod_id}` kaynakları çekiliyor...")
+                    payload = fetch_module_sources(
+                        module_cfg=mod,
+                        global_cfg=global_cfg,
+                        db=db,
+                        week=week,
+                        dry_run=args.dry_run,
+                        force=args.force,
+                    )
+                    stats = payload.get("stats", {})
+                    print(
+                        f"    -> ham={stats.get('fetched_total', 0)}, "
+                        f"filtre={stats.get('after_keyword_filter', 0)}, "
+                        f"tekil={stats.get('kept_unique', 0)}, "
+                        f"çoklu_kaynak={stats.get('multi_source_boosted', 0)}"
+                    )
+                    fetched_map[mod_id] = payload
+                checkpoint.data["fetched_modules"] = fetched_map
+                checkpoint.save()
+            checkpoint.mark_step_done("fetch", True)
+        else:
+            print("\n[2/7] fetch adımı checkpoint'ten yüklendi.")
+            fetched_map = checkpoint.data.get("fetched_modules", {})
+
+        # 3. MAP
+        if not checkpoint.is_step_done("map"):
+            print("\n[3/7] Modül sinyalleri haritalanıyor (Map / agy -p)...")
+            mapped_map: dict[str, Any] = checkpoint.data.get("mapped_modules", {})
+            for mod in target_modules:
+                mod_id = mod["id"]
+                if mod_id in mapped_map:
+                    continue
+                print(f"  [MAP] `{mod_id}`...")
+                raw_items = (fetched_map.get(mod_id) or {}).get("items", [])
+                inbox_items = routed_inbox.get(mod_id, [])
+                mapped_map[mod_id] = map_module_signals(mod, raw_items, inbox_items, global_cfg)
+                checkpoint.data["mapped_modules"] = mapped_map
+                checkpoint.save()
+            checkpoint.mark_step_done("map", True)
+        else:
+            print("\n[3/7] map adımı checkpoint'ten yüklendi.")
+            mapped_map = checkpoint.data.get("mapped_modules", {})
+
+        # 4. WEB SEARCH
+        if not checkpoint.is_step_done("web_search"):
+            print("\n[4/7] Canlı web doğrulaması yapılıyor (agy -p --mode auto)...")
+            web_map: dict[str, Any] = checkpoint.data.get("web_modules", {})
+            total_budget = 2 if args.dry_run else int(global_cfg.get("max_weekly_web_queries", 12))
+            remaining_budget = total_budget
+
+            for mod in target_modules:
+                mod_id = mod["id"]
+                if mod_id in web_map:
+                    used = int(web_map[mod_id].get("queries_executed") or 0)
+                    remaining_budget = max(0, remaining_budget - used)
+                    continue
+                mod_cap = 1 if args.dry_run else int(mod.get("max_web_queries", 3))
+                budget = min(mod_cap, remaining_budget)
+                print(f"  [WEB] `{mod_id}` (bütçe: {budget} sorgu)...")
+                web_res = run_module_web_search(mod, mapped_map.get(mod_id, {}), watchlist, budget, global_cfg)
+                web_map[mod_id] = web_res
+                remaining_budget = max(0, remaining_budget - budget)
+                checkpoint.data["web_modules"] = web_map
+                checkpoint.save()
+            checkpoint.mark_step_done("web_search", True)
+        else:
+            print("\n[4/7] web_search adımı checkpoint'ten yüklendi.")
+            web_map = checkpoint.data.get("web_modules", {})
+
+        # 5. REDUCE & LAYERED MEMORY
+        if not checkpoint.is_step_done("reduce"):
+            print("\n[5/7] Katmanlı hafıza ve raporlar yazılıyor (Reduce / agy -p)...")
+            reduced_map: dict[str, Any] = checkpoint.data.get("reduced_modules", {})
+            for mod in target_modules:
+                mod_id = mod["id"]
+                if mod_id in reduced_map:
+                    continue
+                print(f"  [REDUCE] `{mod_id}` -> weekly, living-knowledge, changelog, theses.json...")
+                reduced_res = reduce_module(
+                    module_cfg=mod,
+                    map_result=mapped_map.get(mod_id, {}),
+                    web_result=web_map.get(mod_id, {}),
+                    inbox_items=routed_inbox.get(mod_id, []),
+                    week=week,
+                    global_cfg=global_cfg,
+                )
+                reduced_map[mod_id] = reduced_res
+                save_module_last_run(mod_id, week)
+                checkpoint.data["reduced_modules"] = reduced_map
+                checkpoint.save()
+            checkpoint.mark_step_done("reduce", True)
+        else:
+            print("\n[5/7] reduce adımı checkpoint'ten yüklendi.")
+            reduced_map = checkpoint.data.get("reduced_modules", {})
+
+        # 6. CROSS SYNTHESIS
+        if not checkpoint.is_step_done("cross_synthesis"):
+            print("\n[6/7] Modüller arası çapraz sentez üretiliyor (agy -p)...")
+            module_outputs = [reduced_map[m["id"]] for m in target_modules if m["id"] in reduced_map]
+            cross_res = run_cross_synthesis(module_outputs, week=week, global_cfg=global_cfg)
+            checkpoint.data["cross_synthesis"] = cross_res
+            checkpoint.mark_step_done("cross_synthesis", True)
+        else:
+            print("\n[6/7] cross_synthesis adımı checkpoint'ten yüklendi.")
+            cross_res = checkpoint.data.get("cross_synthesis", {})
+
+        # 7. PUBLISH
+        print("\n[7/7] Kokpit ve yayıncılar güncelleniyor...")
+        updated_last_runs = load_module_last_runs()
+        dash_path = update_dashboard(all_modules, updated_last_runs, cross_res, week=week)
+        print(f"  [DASHBOARD] Güncellendi: {dash_path}")
+
+        sync_rclone(global_cfg, dry_run=args.dry_run)
+        send_telegram_brief(
+            card_text=cross_res.get("telegram_card", ""),
+            cross_brief_path=cross_res.get("cross_brief_path", ""),
+            week=week,
+            dry_run=args.dry_run,
+        )
+        checkpoint.mark_step_done("publish", True)
+
+        if not args.dry_run and not args.module:
+            mark_week_completed(week)
+            print(f"\n[TAMAM] {week} haftalık kilidi işaretlendi.")
+        else:
+            print(f"\n[TAMAM] Çalıştırma bitti (dry_run={args.dry_run}).")
+        return 0
+
+    except AgyQuotaError as exc:
+        err_msg = f"Kota/hız sınırı nedeniyle duruldu; checkpoint korundu ({week}): {exc}"
+        print(f"\n[KOTA DURUMU] {err_msg}")
+        checkpoint.record_error(err_msg)
+        if not args.dry_run:
+            send_telegram_alert(f"⚠️ 2. Beyin Kota Uyarısı ({week}): Kaldığı adımdan devam etmek üzere durdu.\n{str(exc)[:300]}")
+        return 3
+    except (AgyExecutionError, Exception) as exc:
+        err_msg = f"Çalışma hatası ({week}): {exc}"
+        print(f"\n[HATA] {err_msg}")
+        checkpoint.record_error(err_msg)
+        if not args.dry_run:
+            send_telegram_alert(f"❌ 2. Beyin Hatası ({week}): {str(exc)[:350]}")
+        return 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Modüler 2. Beyin ve Otonom Sektör Kırılma Motoru")
+    parser.add_argument("--dry-run", action="store_true", help="İlk 2 modül, kaynak başı 3 öğe, max 2 web sorgusu; push/rclone/Telegram kapalı")
+    parser.add_argument("--module", type=str, default=None, help="Sadece belirtilen modül ID'sini çalıştır")
+    parser.add_argument("--force", action="store_true", help="Haftalık kilidi ve checkpoint'i yoksayıp zorla çalıştır")
+    parser.add_argument("--skip-fetch", action="store_true", help="Yeni veri çekmeden mevcut data/raw/ dosyalarını kullan")
+    parser.add_argument("--test-telegram", action="store_true", help=".env Telegram bağlantısını test et")
+    args = parser.parse_args()
+    return run_pipeline(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

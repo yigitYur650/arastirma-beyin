@@ -1,0 +1,17 @@
+# Özel Takip Listesi (Watchlist)
+# Tek satırla yeni rakip, kavram, şirket veya araştırma sorusu ekleyebilirsiniz.
+# İlgili modülün canlı web arama adımında bu konulara öncelik verilir.
+#
+# Kullanım biçimi:
+#   - topic: "Takip edilecek konu veya ürün"
+#     module_id: "modül-id"   # veya tüm modüller için "all"
+#     note: "Kısa takip nedeni"
+
+watchlist:
+  - topic: "Otonom ajanlar, araç protokolleri (MCP) ve evals standartları son 7 gün gelişmeleri"
+    module_id: "example-ai-trends"
+    note: "Örnek takip maddesi — kendi modül ID'nize göre düzenleyin veya yenisini ekleyin"
+
+  - topic: "Sektörümdeki yeni açık kaynak araçlar ve fiyatlama kırılmaları"
+    module_id: "all"
+    note: "Tüm aktif modüllerin web aramasında dikkate alınır"

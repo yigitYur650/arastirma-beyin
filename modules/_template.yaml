@@ -1,0 +1,96 @@
+# ==============================================================================
+# MODÜL ŞABLONU (`modules/_template.yaml`)
+# ------------------------------------------------------------------------------
+# Bu dosya `_` ile başladığı için motor tarafından ÇALIŞTIRILMAZ; yalnızca
+# referans şablondur. Yeni bir modül oluşturmak için:
+#   1) `python src/manage.py add "Konu Adı"` komutunu kullanın, VEYA
+#   2) Bu dosyayı `modules/<kebab-case-id>.yaml` olarak kopyalayıp düzenleyin, VEYA
+#   3) `AI_MODULE_GUIDE.md` dosyasını herhangi bir AI modele verip YAML üretmesini isteyin.
+# ==============================================================================
+
+# Zorunlu: Dosya adıyla (uzantısız) BİREBİR aynı olmalıdır. Küçük harf ASCII kebab-case.
+id: "ornek-modul-id"
+
+# Zorunlu: İnsan tarafından okunabilir modül başlığı (DASHBOARD ve raporlarda görünür).
+name: "Örnek Modül Başlığı"
+
+# Zorunlu: true = haftalık çalışmaya dahil, false = pasif.
+enabled: true
+
+# Zorunlu: "weekly" (her hafta) veya "biweekly" (2 haftada bir).
+cadence: "weekly"
+
+# Zorunlu: Bu modülün canlı web aramasında kullanabileceği maksimum sorgu sayısı (önerilen: 2-5).
+# Tüm aktif modüllerin toplamı `config/global.yaml` -> `max_weekly_web_queries` sınırını aşmamalıdır.
+max_web_queries: 3
+
+# Zorunlu: Ön filtreleme için anahtar kelimeler (küçük harf, 8-20 adet önerilir).
+# ArXiv/OpenAlex/Semantic Scholar/YC RFS dışındaki kaynaklarda en az 1 eşleşme aranır.
+focus_keywords:
+  - "anahtar-kelime-1"
+  - "anahtar-kelime-2"
+  - "keyword-3"
+
+# İsteğe bağlı: Gürültüyü elemek için yasaklı kelimeler (eşleşen öğe doğrudan elenir).
+exclude_keywords:
+  - "crypto"
+  - "airdrop"
+  - "nft"
+  - "casino"
+
+# Zorunlu: Kaynak yapılandırmaları (ihtiyacınız olmayan kaynakları enabled: false yapın).
+sources:
+  # 1) ArXiv Akademik Ön Baskılar + Otomatik PDF Limitations/Conclusion Kesimi
+  arxiv:
+    enabled: false
+    categories: ["cs.AI", "cs.SE"]   # Gerçek ArXiv kategori kodları (ör. cs.LG, q-fin.GN, econ.GN)
+    query: "autonomous agent OR verification"
+    days_back: 21
+
+  # 2) OpenAlex Hakemli Makale Taraması (CAPTCHA'sız; kapalı erişimleri .edu.tr DOI ile işaretler)
+  openalex:
+    enabled: true
+    queries:
+      - "konuyla ilgili akademik sorgu 1"
+    days_back: 60
+
+  # 3) Semantic Scholar Akademik Arama (429 hız sınırında güvenli uyarıyla devam eder)
+  semantic_scholar:
+    enabled: false
+    queries:
+      - "konuyla ilgili sorgu"
+    days_back: 60
+
+  # 4) Hacker News (Algolia API)
+  hn:
+    enabled: true
+    queries:
+      - "topic keyword"
+    min_points: 15
+    days_back: 7
+
+  # 5) Reddit RSS Akışları (yalnızca subreddit adı yazın, r/ ön eki koymayın)
+  reddit_rss:
+    enabled: false
+    subreddits: ["MachineLearning", "startups"]
+
+  # 6) GitHub Weekly Trending
+  github_trending:
+    enabled: false
+    languages: ["python", "typescript"]
+
+  # 7) Y Combinator Requests for Startups (SHA-256 değişiklik takibi)
+  yc_rfs:
+    enabled: false
+
+  # 8) Ek RSS/Atom Beslemeleri (sektör blogları, haber bültenleri, resmi duyurular)
+  extra_rss:
+    enabled: false
+    urls: []
+
+# Zorunlu: LLM sentez adımlarının (Map + Reduce) bu modülü hangi stratejik mercekle okuyacağı.
+synthesis_lens: |
+  Bu modül için stratejik analiz talimatı:
+  - Ham haber özeti yerine yapısal kırılmaları, maliyet/verim dönüşümlerini ve ürün açıklarını öne çıkar.
+  - Akademik çalışmalardaki "Limitations / Future Work" bölümlerinden yeni ürün veya araştırma fırsatları türet.
+  - Önemli kapalı erişimli hakemli makaleleri `[Kurumsal Erişim / .edu.tr DOI]` etiketiyle okuma listesine ekle.

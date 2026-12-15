@@ -1,0 +1,61 @@
+id: "example-ai-trends"
+name: "Örnek Modül: AI ve Yazılım Kırılmaları"
+enabled: true
+cadence: "weekly"
+max_web_queries: 3
+
+focus_keywords:
+  - "agent"
+  - "llm"
+  - "coding"
+  - "mcp"
+  - "evals"
+  - "automation"
+  - "open source"
+  - "workflow"
+  - "benchmark"
+  - "reasoning"
+
+exclude_keywords:
+  - "crypto"
+  - "airdrop"
+  - "nft"
+  - "casino"
+
+sources:
+  arxiv:
+    enabled: true
+    categories: ["cs.AI", "cs.SE"]
+    query: "autonomous agent OR coding agent OR evaluation"
+    days_back: 21
+  openalex:
+    enabled: true
+    queries:
+      - "large language model autonomous agent software"
+    days_back: 60
+  semantic_scholar:
+    enabled: false
+    queries: []
+  hn:
+    enabled: true
+    queries:
+      - "AI agent"
+      - "MCP"
+    min_points: 20
+    days_back: 7
+  reddit_rss:
+    enabled: false
+    subreddits: []
+  github_trending:
+    enabled: true
+    languages: ["python", "typescript"]
+  yc_rfs:
+    enabled: false
+  extra_rss:
+    enabled: false
+    urls: []
+
+synthesis_lens: |
+  Bu örnek başlangıç modülüdür. İstediğiniz zaman `python src/manage.py disable example-ai-trends`
+  ile kapatabilir veya dosyayı silebilirsiniz.
+  - Teknik kırılmaları, ajan güvenilirliği sınırlarını (Limitations) ve somut ürün/araç fırsatlarını öne çıkar.

@@ -1,0 +1,29 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Python virtual environment & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Raw data, runtime state, logs (never commit)
+data/raw/*
+!data/raw/.gitkeep
+state/*
+!state/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# Obsidian local workspace UI state
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
