@@ -2,12 +2,109 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import math
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
 from .utils import STATE_DIR, extract_arxiv_id, extract_doi, normalize_url, title_fingerprint
+
+
+def relevance_score(item: dict[str, Any], today: dt.date | None = None) -> float:
+    """Bir öğenin alaka puanını hesaplar (saf fonksiyon; eksik/bozuk alanlarda exception atmaz).
+
+    Bileşenler:
+    - ``multi_source_count >= 2`` ise ``+5 * (count - 1)``
+    - ``is_inbox`` ise ``+6``
+    - ``keyword_hits``: ``+1.5 * min(keyword_hits, 4)``
+    - ``published_at`` (``YYYY-MM-DD...``): son 7 gün ``+2``, son 21 gün ``+1``; ayrıştırılamazsa ``0``
+    - ``points``: ``+min(3, log10(points + 1))``
+    - ``extracted_text`` varsa ``+0.5``
+    """
+    score = 0.0
+
+    try:
+        multi = int(item.get("multi_source_count") or 0)
+    except (TypeError, ValueError):
+        multi = 0
+    if multi >= 2:
+        score += 5.0 * (multi - 1)
+
+    if item.get("is_inbox"):
+        score += 6.0
+
+    try:
+        kw_hits = int(item.get("keyword_hits") or 0)
+    except (TypeError, ValueError):
+        kw_hits = 0
+    score += 1.5 * min(max(kw_hits, 0), 4)
+
+    published_at = item.get("published_at")
+    if published_at:
+        try:
+            pub_date = dt.date.fromisoformat(str(published_at)[:10])
+        except ValueError:
+            pub_date = None
+        if pub_date is not None:
+            days = ((today or dt.date.today()) - pub_date).days
+            if 0 <= days <= 7:
+                score += 2.0
+            elif 7 < days <= 21:
+                score += 1.0
+
+    try:
+        points = float(item.get("points") or 0)
+    except (TypeError, ValueError):
+        points = 0.0
+    if not math.isfinite(points) or points < 0:
+        points = 0.0
+    score += min(3.0, math.log10(points + 1.0))
+
+    if item.get("extracted_text"):
+        score += 0.5
+
+    return score
+
+
+def diversify(items: list[dict[str, Any]], per_source_quota: int = 5) -> list[dict[str, Any]]:
+    """Öğeleri alaka puanına göre azalan sıralar ve kaynak çeşitliliğini koruyacak şekilde düzenler.
+
+    - Inbox ve çoklu kaynak (``multi_source_count >= 2``) öğeleri kotaya takılmaz, her zaman en öne
+      konur (kendi aralarında skor sırası korunur).
+    - Diğer öğelerde her ``source_type`` için ilk ``per_source_quota`` öğe (skor sırasıyla) öne alınır;
+      kotayı aşanlar en sona yine skor sırasıyla eklenir.
+    - Girdi değiştirilmez (saf fonksiyon); toplam öğe sayısı korunur.
+    """
+    if per_source_quota < 0:
+        per_source_quota = 0
+
+    scored = sorted(items, key=relevance_score, reverse=True)
+
+    exempt: list[dict[str, Any]] = []
+    quota_front: list[dict[str, Any]] = []
+    overflow: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+
+    for item in scored:
+        try:
+            multi = int(item.get("multi_source_count") or 0)
+        except (TypeError, ValueError):
+            multi = 0
+        if item.get("is_inbox") or multi >= 2:
+            exempt.append(item)
+            continue
+
+        source = str(item.get("source_type") or "unknown")
+        used = counts.get(source, 0)
+        if used < per_source_quota:
+            quota_front.append(item)
+            counts[source] = used + 1
+        else:
+            overflow.append(item)
+
+    return exempt + quota_front + overflow
 
 
 class SeenDatabase:
@@ -236,16 +333,9 @@ class SeenDatabase:
                     item.setdefault("signal_badge", "")
                 final_items.append(item)
 
-        final_items.sort(
-            key=lambda x: (
-                int(x.get("multi_source_count", 1)),
-                1 if x.get("is_inbox") else 0,
-                1 if x.get("extracted_text") else 0,
-                int(x.get("keyword_hits", 0)),
-                int(x.get("points", 0)),
-            ),
-            reverse=True,
-        )
+        final_items = diversify(final_items)
+        for item in final_items:
+            item["relevance_score"] = round(relevance_score(item), 2)
 
         stats = {
             "raw_input": len(items),

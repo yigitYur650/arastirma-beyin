@@ -184,3 +184,12 @@ Kurallar:
 ```powershell
 .\.venv\Scripts\python.exe src\manage.py sources
 ```
+
+---
+
+## 7. Yazar Takibi (`/yazar`)
+
+- Telegram botuna `/yazar <ad>` ya da `/yazar <OpenAlex id>` yazılır (`src/telegram_inbox.py` komutu çeker ve `state/author_queue.json` kuyruğuna ekler).
+- `src/run_authors.py`, `src/author_sources.py` ile OpenAlex'ten yazarı/makalelerini bulur; `src/author_digest.py` eserleri `agy` ile özetler, notu `brain/yazarlar/<ad>.md` altına yazar ve Telegram kartını gönderir.
+- `config/global.yaml` içinde `reader_profile` (hedef okuyucu) ve `author_max_works` (işlenecek en fazla eser) kullanılır; dry-run gerçek kasaya dokunmaz, `logs/dryrun_brain/` kullanır.
+- Periyodik çalıştırma için `scripts/run_authors.ps1` çalıştırılır; `scripts/install_author_listener.ps1` ile Windows Task Scheduler görevi kurulur.

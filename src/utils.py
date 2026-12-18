@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,11 @@ MODULES_DIR = ROOT_DIR / "modules"
 COMMUNITY_MODULES_DIR = MODULES_DIR / "community"
 ARCHIVED_MODULES_DIR = MODULES_DIR / "_archived"
 CONFIG_DIR = ROOT_DIR / "config"
-BRAIN_DIR = ROOT_DIR / "brain"
+# Kasa kökü: `SECOND_BRAIN_DIR` ortam değişkeni tanımlıysa orası kullanılır
+# (dry-run izolasyonu için), değilse gerçek Obsidian kasası `ROOT_DIR/brain`.
+# Bu değer import anında çözülür; aşağıdaki tüm sabitler BRAIN_DIR'den türer.
+SECOND_BRAIN_DIR = os.environ.get("SECOND_BRAIN_DIR")
+BRAIN_DIR = Path(SECOND_BRAIN_DIR) if SECOND_BRAIN_DIR else ROOT_DIR / "brain"
 INBOX_DIR = BRAIN_DIR / "inbox"
 INBOX_PROCESSED_DIR = INBOX_DIR / "_processed"
 CROSS_SYNTHESIS_DIR = BRAIN_DIR / "_cross_synthesis"

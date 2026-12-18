@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -189,6 +191,8 @@ def sync_rclone(global_cfg: dict[str, Any], dry_run: bool = False) -> bool:
         "_cross_synthesis/**",
         "--include",
         "_kavramlar/**",
+        "--include",
+        "yazarlar/**",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
@@ -209,20 +213,93 @@ def _load_telegram_creds() -> tuple[str, str]:
     return token, chat_id
 
 
+def split_for_telegram(text: str, limit: int = 3900) -> list[str]:
+    """Bir metni Telegram'ın gönderebileceği parçalara böler.
+
+    Önce satır sınırlarından bölmeyi dener; tek bir satır `limit`'ten uzunsa o
+    satırı `limit` boyutunda sert parçalara ayırır. Boş metin için boş liste döner.
+    """
+    text = text or ""
+    if not text:
+        return []
+    if len(text) <= limit:
+        return [text]
+
+    parts: list[str] = []
+    current: list[str] = []
+    current_len = 0
+    for line in text.split("\n"):
+        if len(line) > limit:
+            if current:
+                parts.append("\n".join(current))
+                current = []
+                current_len = 0
+            parts.extend(line[i : i + limit] for i in range(0, len(line), limit))
+            continue
+        add = len(line) + (1 if current else 0)
+        if current and current_len + add > limit:
+            parts.append("\n".join(current))
+            current = []
+            current_len = 0
+            add = len(line)
+        current.append(line)
+        current_len += add
+    if current:
+        parts.append("\n".join(current))
+    return parts
+
+
+def _send_message_with_html_fallback(
+    token: str, chat_id: str, text: str, timeout: int = 25
+) -> bool:
+    """`parse_mode="HTML"` ile sendMessage gönderir; HTML çözümlenemezse etiketsiz tekrar dener."""
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
+            timeout=timeout,
+        )
+    except Exception as exc:
+        print(f"  [WARN] Telegram sendMessage hatası: {exc}")
+        return False
+
+    if resp.ok:
+        return True
+
+    if resp.status_code == 400 and "can't parse entities" in resp.text:
+        plain = re.sub(r"<[^>]+>", "", text)
+        try:
+            resp = requests.post(
+                url,
+                json={"chat_id": chat_id, "text": plain, "disable_web_page_preview": True},
+                timeout=timeout,
+            )
+        except Exception as exc:
+            print(f"  [WARN] Telegram sendMessage (etiketsiz) hatası: {exc}")
+            return False
+        if not resp.ok:
+            print(f"  [WARN] Telegram sendMessage hatası: {resp.status_code} {resp.text}")
+            return False
+        return True
+
+    print(f"  [WARN] Telegram sendMessage hatası: {resp.status_code} {resp.text}")
+    return False
+
+
 def send_telegram_alert(message: str) -> bool:
-    """Hata veya kota uyarısı için tek yönlü kısa Telegram mesajı yollar."""
+    """Hata veya kota uyarısı için tek yönlü kısa Telegram mesajı yollar.
+
+    `message` düz metindir; HTML olarak yorumlanmaması için göndermeden önce kaçırılır.
+    """
     token, chat_id = _load_telegram_creds()
     if not token or not chat_id:
         return False
-    try:
-        resp = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": message[:4000], "disable_web_page_preview": True},
-            timeout=20,
-        )
-        return resp.ok
-    except Exception:
-        return False
+    safe_text = html.escape(str(message or ""))
+    for part in split_for_telegram(safe_text):
+        if not _send_message_with_html_fallback(token, chat_id, part, timeout=20):
+            return False
+    return True
 
 
 def send_telegram_brief(
@@ -244,22 +321,17 @@ def send_telegram_brief(
         print("  [INFO] `.env` içinde TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID tanımlı değil; Telegram atlandı.")
         return False
 
-    # Telegram sendMessage 4096 char limit (boş mesaj HTTP 400 verir)
-    text_to_send = (card_text or "").strip()[:3900] or f"🧭 2. Beyin Haftalık Raporu hazır ({week})."
-    try:
-        msg_resp = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": text_to_send, "disable_web_page_preview": True},
-            timeout=25,
-        )
-        if not msg_resp.ok:
-            print(f"  [WARN] Telegram sendMessage hatası: {msg_resp.status_code} {msg_resp.text}")
+    # Kart metni HTML olarak gelir; sendMessage 4096 karakter sınırına takılmamak için bölünür.
+    text_to_send = (card_text or "").strip() or f"🧭 2. Beyin Haftalık Raporu hazır ({week})."
+    for part in split_for_telegram(text_to_send):
+        if not _send_message_with_html_fallback(token, chat_id, part):
             return False
 
-        brief_str = str(cross_brief_path or "").strip()
-        if brief_str:
-            brief_file = Path(brief_str)
-            if brief_file.is_file():
+    brief_str = str(cross_brief_path or "").strip()
+    if brief_str:
+        brief_file = Path(brief_str)
+        if brief_file.is_file():
+            try:
                 with brief_file.open("rb") as fh:
                     doc_resp = requests.post(
                         f"https://api.telegram.org/bot{token}/sendDocument",
@@ -267,13 +339,14 @@ def send_telegram_brief(
                         files={"document": (brief_file.name, fh, "text/markdown")},
                         timeout=35,
                     )
-                if not doc_resp.ok:
-                    print(f"  [WARN] Telegram sendDocument hatası: {doc_resp.status_code} {doc_resp.text}")
-        print("  [TELEGRAM] Kokpit kartı ve çapraz sentez dosyası gönderildi.")
-        return True
-    except Exception as exc:
-        print(f"  [WARN] Telegram gönderim hatası: {exc}")
-        return False
+            except Exception as exc:
+                print(f"  [WARN] Telegram sendDocument hatası: {exc}")
+                return False
+            if not doc_resp.ok:
+                print(f"  [WARN] Telegram sendDocument hatası: {doc_resp.status_code} {doc_resp.text}")
+
+    print("  [TELEGRAM] Kokpit kartı ve çapraz sentez dosyası gönderildi.")
+    return True
 
 
 def test_telegram() -> int:

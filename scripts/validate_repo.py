@@ -43,11 +43,18 @@ FORBIDDEN_PATHS = [
     "state/seen_dryrun.db",
     "state/last_run_week.txt",
     "state/module_last_run.json",
+    "state/author_queue.json",
+    "state/telegram_offset.txt",
+    "state/author_run.lock",
 ]
 
 
 def _validate_python_syntax(errors: list[str]) -> None:
-    py_files = list((ROOT / "src").rglob("*.py")) + list((ROOT / "scripts").glob("*.py"))
+    py_files = (
+        list((ROOT / "src").rglob("*.py"))
+        + list((ROOT / "scripts").glob("*.py"))
+        + (list((ROOT / "tests").glob("*.py")) if (ROOT / "tests").exists() else [])
+    )
     with tempfile.TemporaryDirectory() as tmpdir:
         for path in py_files:
             rel = path.relative_to(ROOT)

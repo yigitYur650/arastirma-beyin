@@ -17,6 +17,10 @@ rclone_remote: ""
 github_repo_url: ""
 drive_folder_url: ""
 
+# Çapraz sentez, Telegram kartı ve yazar özetinin hedef okuyucusu (prompt'a eklenir; sade dil + somut fayda yönlendirir)
+reader_profile: |
+  Okuyucu: <kendini 1-2 cümleyle tanıt: rolün, hedefin>. Karttan beklediği: bu hafta gerçekten ne oldu ve bunun ona somut faydası ne. Jargon yerine sade dil; terim gerekiyorsa kısa açıklama.
+
 # Yerel Antigravity CLI (`agy -p`) ayarları (ücretli LLM API anahtarı kullanılmaz)
 agy_model: ""
 agy_effort: "medium"
@@ -26,3 +30,6 @@ agy_timeout_seconds: 180
 max_items_per_source: 15
 arxiv_pdf_max_papers: 5
 theses_window_weeks: 4
+
+# Yazar özetinde (/yazar) işlenecek en fazla eser sayısı
+author_max_works: 20

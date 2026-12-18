@@ -11,38 +11,77 @@ CLI bayrakları:
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
 # Doğrudan `python src/run.py` çağrılarını destekle
 if __package__ is None or __package__ == "":
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    sys.path.insert(0, str(ROOT_DIR))
 
-from src.agy_client import AgyExecutionError, AgyQuotaError, check_agy_session
-from src.db import SeenDatabase
-from src.fetchers import fetch_module_sources
-from src.inbox_processor import process_inbox
-from src.publishers import send_telegram_alert, send_telegram_brief, sync_rclone, test_telegram, update_dashboard
-from src.state_manager import (
-    RunCheckpoint,
-    is_week_locked,
-    load_module_last_runs,
-    mark_week_completed,
-    save_module_last_run,
-    should_run_module,
-)
-from src.synthesize import map_module_signals, reduce_module, run_cross_synthesis, run_module_web_search
-from src.utils import (
-    DATA_RAW_DIR,
-    STATE_DIR,
-    ensure_dirs,
-    get_iso_week,
-    load_all_modules,
-    load_global_config,
-    load_json,
-    load_watchlist,
-)
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Modüler 2. Beyin ve Otonom Sektör Kırılma Motoru")
+    parser.add_argument("--dry-run", action="store_true", help="İlk 2 modül, kaynak başı 3 öğe, max 2 web sorgusu; push/rclone/Telegram/state kapalı")
+    parser.add_argument("--module", type=str, default=None, help="Sadece belirtilen modül ID'sini çalıştır")
+    parser.add_argument("--force", action="store_true", help="Haftalık kilidi ve checkpoint'i yoksayıp zorla çalıştır")
+    parser.add_argument("--skip-fetch", action="store_true", help="Yeni veri çekmeden mevcut data/raw/ dosyalarını kullan")
+    parser.add_argument("--test-telegram", action="store_true", help=".env Telegram bağlantısını test et")
+    return parser
+
+
+def prepare_environment(argv: list[str] | None = None) -> argparse.Namespace:
+    """CLI argümanlarını ayrıştırır; `--dry-run` için kasa kökünü import'tan ÖNCE ayarlar.
+
+    `SECOND_BRAIN_DIR` zaten tanımlıysa ona dokunulmaz; tanımlı değilse dry-run
+    yazımlarını `logs/dryrun_brain/` altına yönlendirmek için ortam değişkeni atanır.
+    Bu noktada henüz hiçbir `src.*` modülü import edilmediği için `src.utils.BRAIN_DIR`
+    (import anında çözülür) atanan değeri görür.
+    """
+    args = _build_parser().parse_args(argv)
+    if args.dry_run and not os.environ.get("SECOND_BRAIN_DIR"):
+        os.environ["SECOND_BRAIN_DIR"] = str(ROOT_DIR / "logs" / "dryrun_brain")
+    return args
+
+
+def _ignore_for_dryrun(dir_path: str, names: list[str]) -> set[str]:
+    """`shutil.copytree` için: `.obsidian` ile `inbox/_processed` içeriğini kopyaya taşımaz."""
+    ignored: set[str] = set()
+    parent = Path(dir_path)
+    for name in names:
+        if name == ".obsidian":
+            ignored.add(name)
+        elif name == "_processed" and parent.name == "inbox":
+            ignored.add(name)
+    return ignored
+
+
+def prepare_dryrun_brain() -> Path:
+    """Dry-run kasa kökünü (`SECOND_BRAIN_DIR`) temizleyip gerçek `brain/` içeriğiyle doldurur.
+
+    Gerçek kasa ASLA değiştirilmez; yalnızca okunur ve `logs/dryrun_brain/` altına
+    kopyalanır. Böylece reduce mevcut Ana Bilgi ve theses.json dosyalarını görür;
+    inbox ise gerçek inbox'taki üst düzey dosyaların kopyasından okunur ve taşınmaz
+    (`process_inbox` dry-run'da `shutil.move` yapmaz).
+    """
+    real_brain = (ROOT_DIR / "brain").resolve()
+    logs_dir = (ROOT_DIR / "logs").resolve()
+    dry_brain = Path(os.environ["SECOND_BRAIN_DIR"]).resolve()
+    # Güvenlik: silme/kopyalama yalnızca ROOT_DIR/logs'un ALTINDA bir yolda yapılır
+    # (logs'un kendisi ve gerçek kasa dahil). Aksi halde kullanıcı verisi silinebilir.
+    if dry_brain == logs_dir or not dry_brain.is_relative_to(logs_dir) or dry_brain == real_brain:
+        raise RuntimeError(f"Dry-run kasa yolu logs/ altında olmalı: {dry_brain}")
+    if dry_brain.exists():
+        shutil.rmtree(dry_brain)
+    if real_brain.exists():
+        shutil.copytree(real_brain, dry_brain, ignore=_ignore_for_dryrun)
+    else:
+        dry_brain.mkdir(parents=True, exist_ok=True)
+    return dry_brain
 
 
 def _select_target_modules(
@@ -69,6 +108,34 @@ def _select_target_modules(
 
 
 def run_pipeline(args: argparse.Namespace) -> int:
+    # `src.*` import'ları bilinçli olarak burada yapılır: `main()` önce argümanları
+    # ayrıştırıp dry-run için `SECOND_BRAIN_DIR`'i ayarlar, sonra burayı çağırır.
+    # Böylece `src.utils` sabitleri (BRAIN_DIR vb.) doğru kasa köküyle oluşur.
+    from src.agy_client import AgyExecutionError, AgyQuotaError, check_agy_session
+    from src.db import SeenDatabase
+    from src.fetchers import fetch_module_sources
+    from src.inbox_processor import process_inbox
+    from src.publishers import send_telegram_alert, send_telegram_brief, sync_rclone, test_telegram, update_dashboard
+    from src.state_manager import (
+        RunCheckpoint,
+        is_week_locked,
+        load_module_last_runs,
+        mark_week_completed,
+        save_module_last_run,
+        should_run_module,
+    )
+    from src.synthesize import map_module_signals, reduce_module, run_cross_synthesis, run_module_web_search
+    from src.utils import (
+        DATA_RAW_DIR,
+        STATE_DIR,
+        ensure_dirs,
+        get_iso_week,
+        load_all_modules,
+        load_global_config,
+        load_json,
+        load_watchlist,
+    )
+
     ensure_dirs()
     if args.test_telegram:
         return test_telegram()
@@ -322,14 +389,20 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description="Modüler 2. Beyin ve Otonom Sektör Kırılma Motoru")
-    parser.add_argument("--dry-run", action="store_true", help="İlk 2 modül, kaynak başı 3 öğe, max 2 web sorgusu; push/rclone/Telegram/state kapalı")
-    parser.add_argument("--module", type=str, default=None, help="Sadece belirtilen modül ID'sini çalıştır")
-    parser.add_argument("--force", action="store_true", help="Haftalık kilidi ve checkpoint'i yoksayıp zorla çalıştır")
-    parser.add_argument("--skip-fetch", action="store_true", help="Yeni veri çekmeden mevcut data/raw/ dosyalarını kullan")
-    parser.add_argument("--test-telegram", action="store_true", help=".env Telegram bağlantısını test et")
-    args = parser.parse_args()
-    return run_pipeline(args)
+    args = prepare_environment()
+    try:
+        dry_brain = prepare_dryrun_brain() if args.dry_run else None
+    except RuntimeError as exc:
+        print(f"[HATA] {exc}")
+        return 2
+    code = run_pipeline(args)
+    if dry_brain is not None:
+        try:
+            rel: Path | str = dry_brain.relative_to(ROOT_DIR)
+        except ValueError:
+            rel = dry_brain
+        print(f"\nKasa yazımları: {rel}")
+    return code
 
 
 if __name__ == "__main__":
