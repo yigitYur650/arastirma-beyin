@@ -1,10 +1,14 @@
 ﻿<#
 .SYNOPSIS
-    Yazar isteklerini isleyen otonom calistirma betigi (PowerShell 5.1 / 7+ uyumlu).
+    Yazar istekleri bekcisi: surekli dinleyiciyi ayakta tutar ve kuyruktaki bekleyenleri isler
+    (PowerShell 5.1 / 7+ uyumlu).
 .DESCRIPTION
     - Proje kokune gecer, Python'u UTF-8 modunda ve BelowNormal oncelikte calistirir.
     - Once api.telegram.org:443 erisimini en cok 3 kez dener; ag yoksa loglayip 0 ile cikar.
-    - `src/run_authors.py` calistirip ciktisini `logs/authors_YYYY-MM-DD.log` icine UTF-8 ekler.
+    - "SecondBrainAuthorListener" gorevi "Running" degilse Start-ScheduledTask ile baslatir ve loglar.
+    - `src/run_authors.py` calistirir (argumansiz: yalnizca kuyruktaki bekleyenler; dinleyici
+      zaten isliyorsa author_run.lock sayesinde cakismaz). Ciktisini
+      `logs/authors_YYYY-MM-DD.log` icine UTF-8 ekler.
     - Python'in cikis kodunu dondurur.
 #>
 
@@ -46,7 +50,7 @@ function Write-Log {
     Add-Content -Path $LogFile -Value $line -Encoding UTF8
 }
 
-Write-Log "=== Yazar Istekleri Motoru Baslatildi (Priority=BelowNormal, DryRun=$DryRun, Name=$Name) ==="
+Write-Log "=== Yazar Istekleri Bekcisi Baslatildi (Priority=BelowNormal, DryRun=$DryRun, Name=$Name) ==="
 
 # Ag kontrolu: en cok 3 deneme, 20 sn arayla
 $NetworkReady = $false
@@ -66,6 +70,24 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
     if ($attempt -lt 3) {
         Start-Sleep -Seconds 20
     }
+}
+
+# Bekcilik: surekli dinleyici gorevi calismiyorsa baslat
+$ListenerTaskName = "SecondBrainAuthorListener"
+try {
+    $listenerTask = Get-ScheduledTask -TaskName $ListenerTaskName -ErrorAction SilentlyContinue
+    if ($listenerTask) {
+        if ($listenerTask.State -ne "Running") {
+            Start-ScheduledTask -TaskName $ListenerTaskName
+            Write-Log "[BILGI] Dinleyici gorevi calismiyordu; baslatildi: $ListenerTaskName (onceki State=$($listenerTask.State))"
+        } else {
+            Write-Log "[BILGI] Dinleyici gorevi zaten calisiyor: $ListenerTaskName"
+        }
+    } else {
+        Write-Log "[BILGI] Dinleyici gorevi kurulu degil: $ListenerTaskName"
+    }
+} catch {
+    Write-Log "[UYARI] Dinleyici gorevi kontrol edilemedi/baslatilamadi: $($_.Exception.Message)"
 }
 
 if (-not $NetworkReady) {

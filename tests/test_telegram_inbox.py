@@ -17,6 +17,7 @@ from pathlib import Path
 
 from src.telegram_inbox import (
     QUEUE_PATH,
+    TelegramConflictError,
     enqueue,
     fetch_commands,
     help_text,
@@ -121,9 +122,14 @@ class ParseCommandTests(unittest.TestCase):
     def test_queue_command(self):
         self.assertEqual(parse_command("/kuyruk"), {"cmd": "queue"})
 
+    def test_status_command(self):
+        self.assertEqual(parse_command("/durum"), {"cmd": "status"})
+        self.assertEqual(parse_command("/durum@MyBot"), {"cmd": "status"})
+        self.assertEqual(parse_command("  /DURUM  "), {"cmd": "status"})
+
     def test_collapses_multiple_spaces(self):
         self.assertEqual(
-            parse_command("/yazar   Ayşe   Demir"),
+            parse_command("/yazar   Ayşe Demir"),
             {"cmd": "author", "name": "Ayşe Demir", "author_id": ""},
         )
 
@@ -260,6 +266,40 @@ class FetchCommandsTests(unittest.TestCase):
             result = fetch_commands("tok", "123", offset_path, session=session)
 
             self.assertEqual(result, [])
+            self.assertEqual(offset_path.read_text(encoding="utf-8"), "100")
+
+    def test_timeout_parameter_passed_and_http_timeout_extended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            offset_path = Path(tmp) / "offset.txt"
+            session = _FakeSession([_FakeResp(payload={"ok": True, "result": []})])
+
+            fetch_commands("tok", "123", offset_path, session=session, timeout=50)
+
+            sent = session.calls[0]
+            self.assertEqual(sent["params"]["timeout"], 50)
+            self.assertEqual(sent["timeout"], 65)
+
+    def test_default_timeout_zero_keeps_previous_http_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            offset_path = Path(tmp) / "offset.txt"
+            session = _FakeSession([_FakeResp(payload={"ok": True, "result": []})])
+
+            fetch_commands("tok", "123", offset_path, session=session)
+
+            sent = session.calls[0]
+            self.assertEqual(sent["params"]["timeout"], 0)
+            self.assertEqual(sent["timeout"], 30)
+
+    def test_http_409_raises_conflict_error_without_token_or_offset_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            offset_path = Path(tmp) / "offset.txt"
+            offset_path.write_text("100", encoding="utf-8")
+            session = _FakeSession([_FakeResp(ok=False, status_code=409)])
+
+            with self.assertRaises(TelegramConflictError) as ctx:
+                fetch_commands("SECRETTOKEN", "123", offset_path, session=session, timeout=10)
+
+            self.assertNotIn("SECRETTOKEN", str(ctx.exception))
             self.assertEqual(offset_path.read_text(encoding="utf-8"), "100")
 
 
@@ -508,7 +548,9 @@ class QueueHelperTests(unittest.TestCase):
         text = help_text()
         self.assertIn("/yazar", text)
         self.assertIn("/kuyruk", text)
-        self.assertIn("30 dakikada bir", text)
+        self.assertIn("/durum", text)
+        self.assertIn("birkaç saniye içinde", text)
+        self.assertNotIn("30 dakikada bir", text)
         self.assertIn("24 saat", text)
 
     def test_queue_path_constants_live_under_state_dir(self):

@@ -8,6 +8,10 @@
     - `agy usage` ile Antigravity CLI oturumunu kontrol eder.
 #>
 
+param(
+    [switch]$SkipWizard
+)
+
 $ErrorActionPreference = "Stop"
 
 try {
@@ -138,4 +142,17 @@ Write-Output "1. Telegram için .env dosyasını doldurun ve test edin: .\.venv\
 Write-Output "2. Modülleri görün / topluluktan kurun: .\.venv\Scripts\python.exe src\manage.py catalog"
 Write-Output "3. Hızlı test çalıştırın: .\.venv\Scripts\python.exe src\run.py --dry-run"
 Write-Output "4. Pazartesi otomasyonu kurun: powershell -ExecutionPolicy Bypass -File scripts\install_task_scheduler.ps1"
+
+if (-not $SkipWizard) {
+    Write-Output ""
+    Write-Output "=== Kurulum Sihirbazi ==="
+    if (Test-Path (Join-Path $RootDir "src\setup_wizard.py")) {
+        & $VenvPython src\setup_wizard.py
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Kurulum sihirbazi $LASTEXITCODE koduyla bitti."
+        }
+    } else {
+        Write-Warning "Kurulum sihirbazi bulunamadi: src\setup_wizard.py"
+    }
+}
 exit 0

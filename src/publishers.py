@@ -193,6 +193,11 @@ def sync_rclone(global_cfg: dict[str, Any], dry_run: bool = False) -> bool:
         "_kavramlar/**",
         "--include",
         "yazarlar/**",
+        # Google Drive masaüstü uygulamasının sanal diskine (ör. G:/) kopyalarken rclone'un
+        # Windows'ta dosya için önceden yer ayırması, dosyaların sonuna sıfır bayt eklenmesine
+        # ve "corrupted on transfer: sizes differ" hatasına yol açıyor; bu iki bayrak bunu önler.
+        "--local-no-preallocate",
+        "--local-no-sparse",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
@@ -200,7 +205,9 @@ def sync_rclone(global_cfg: dict[str, Any], dry_run: bool = False) -> bool:
         print(f"  [WARN] rclone çalıştırılamadı veya zaman aşımına uğradı: {exc}")
         return False
     if proc.returncode != 0:
-        print(f"  [WARN] rclone hatası: {proc.stderr or proc.stdout}")
+        err_text = (proc.stderr or proc.stdout or "").strip()
+        tail = "\n".join(err_text.splitlines()[-15:])
+        print(f"  [WARN] rclone hatası (son 15 satır):\n{tail}")
         return False
     print(f"  [RCLONE] Google Drive NotebookLM klasörüne eşitlendi: {remote}")
     return True

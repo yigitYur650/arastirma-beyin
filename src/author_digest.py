@@ -313,14 +313,14 @@ def render_author_markdown(digest: dict[str, Any]) -> str:
             ("Yöntem", "method"),
             ("Bulgu", "finding"),
             ("Sınırlılık", "limitation"),
-            ("Sana ne", "for_you"),
+            ("Senin için", "for_you"),
         ):
             value = str(paper.get(key) or "").strip()
             if value:
                 lines.append(f"- **{label}:** {value}")
         lines.append("")
 
-    lines += ["## Sana ne?", ""]
+    lines += ["## Senin için", ""]
     if digest.get("for_you"):
         lines.append(str(digest["for_you"]).strip())
 
@@ -368,11 +368,11 @@ def render_author_telegram(digest: dict[str, Any]) -> str:
             lines.append("  Bulgu: " + e(finding))
         for_you = str(paper.get("for_you") or "").strip()
         if for_you:
-            lines.append("  Sana ne: " + e(for_you))
+            lines.append("  Senin için: " + e(for_you))
         lines.append("")
 
     if digest.get("for_you"):
-        lines.append("🎯 Sana ne: " + e(str(digest["for_you"]).strip()))
+        lines.append("🎯 Senin için: " + e(str(digest["for_you"]).strip()))
 
     return "\n".join(lines).rstrip() + "\n"
 

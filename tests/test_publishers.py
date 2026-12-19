@@ -6,15 +6,19 @@ pytest olsa da olmasa da çalışır; `python -m unittest tests.test_publishers 
 
 from __future__ import annotations
 
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.publishers import (
     send_telegram_alert,
     send_telegram_brief,
     split_for_telegram,
+    sync_rclone,
 )
 
 
@@ -133,6 +137,35 @@ class SendTelegramAlertTests(unittest.TestCase):
     def test_alert_returns_false_without_credentials(self):
         with patch("src.publishers._load_telegram_creds", return_value=("", "")):
             self.assertFalse(send_telegram_alert("merhaba"))
+
+
+class SyncRcloneTests(unittest.TestCase):
+    def test_command_includes_flags_and_preserves_yazarlar_include(self):
+        fake_proc = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with patch("src.publishers.shutil.which", return_value="rclone"), patch(
+            "src.publishers.subprocess.run", return_value=fake_proc
+        ) as run:
+            ok = sync_rclone({"rclone_remote": "gdrive:NotebookLM"})
+            self.assertTrue(ok)
+            cmd = run.call_args.args[0]
+            self.assertIn("--local-no-preallocate", cmd)
+            self.assertIn("--local-no-sparse", cmd)
+            includes = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--include"]
+            self.assertIn("yazarlar/**", includes)
+
+    def test_failure_prints_only_last_15_lines(self):
+        lines = [f"err-{i:02d}" for i in range(30)]
+        fake_proc = SimpleNamespace(returncode=1, stdout="", stderr="\n".join(lines))
+        buf = io.StringIO()
+        with patch("src.publishers.shutil.which", return_value="rclone"), patch(
+            "src.publishers.subprocess.run", return_value=fake_proc
+        ), redirect_stdout(buf):
+            self.assertFalse(sync_rclone({"rclone_remote": "gdrive:NotebookLM"}))
+        out = buf.getvalue()
+        self.assertIn("err-15", out)
+        self.assertIn("err-29", out)
+        self.assertNotIn("err-14", out)
+        self.assertNotIn("err-00", out)
 
 
 if __name__ == "__main__":

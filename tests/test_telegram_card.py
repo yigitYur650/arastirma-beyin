@@ -64,7 +64,7 @@ class FullDataTests(unittest.TestCase):
         self.assertIn("🚀 <b>3 fırsat</b>", result)
         self.assertIn("1. <b>Fırsat 1</b>", result)
         self.assertIn("   Ne: Ne olduğu", result)
-        self.assertIn("   Sana ne: Sana faydası", result)
+        self.assertIn("   Senin için: Sana faydası", result)
         self.assertIn('<a href="https://example.com/ev1">kanıt</a>', result)
 
         self.assertIn("🎓 <b>Okunacak makaleler (.edu.tr)</b>", result)
@@ -89,7 +89,7 @@ class FullDataTests(unittest.TestCase):
         result = render_card(cross, {}, WEEK)
         self.assertIn("1. <b>T</b>", result)
         self.assertNotIn("Ne:", result)
-        self.assertNotIn("Sana ne:", result)
+        self.assertNotIn("Senin için:", result)
         self.assertNotIn("kanıt", result)
 
     def test_max_three_opportunities_and_articles(self):

@@ -105,7 +105,7 @@ def _opportunity_lines(raw) -> list[str]:
         if what:
             lines.append(f"   Ne: {what}")
         if for_you:
-            lines.append(f"   Sana ne: {for_you}")
+            lines.append(f"   Senin için: {for_you}")
         if evidence:
             lines.append(f'   <a href="{evidence}">kanıt</a>')
     return lines

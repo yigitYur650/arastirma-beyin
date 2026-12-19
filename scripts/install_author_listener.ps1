@@ -1,16 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    Moduler 2. Beyin icin yazar istekleri dinleyicisinin Windows Task Scheduler gorevini kurar veya kaldirir.
+    Moduler 2. Beyin icin yazar istekleri dinleyicisi ve bekcisinin Windows Task Scheduler
+    gorevlerini kurar veya kaldirir.
 .DESCRIPTION
-    Iki tetikleyici tanimlar:
-      (a) Oturum acilisinda, 2 dakika gecikmeyle.
-      (b) Oturum acikken her 30 dakikada bir (Once + sinirsiz tekrar).
-    StartWhenAvailable, pilde de calisma, 45 dk zaman limiti, MultipleInstances=IgnoreNew, Priority=7.
+    Iki gorev tanimlar:
+      (a) SecondBrainAuthorListener: oturum acilisinda +1 dk gecikmeyle dogrudan
+          `.venv\Scripts\pythonw.exe src\listen_authors.py` calistirir (arada PowerShell yok);
+          surekli dinler (zaman limiti sinirsiz, hatada 1 dk arayla 999 kez yeniden baslar).
+      (b) SecondBrainAuthorRequests (bekci): oturum acilisinda +2 dk ve her 30 dakikada bir
+          `scripts\run_authors.ps1` calistirir; dinleyici calismiyorsa baslatir, kuyruktaki
+          bekleyenleri isler (45 dk zaman limiti).
+    Kurulumun sonunda dinleyici hemen baslatilir. -Uninstall iki gorevi de kaldirir.
 #>
 
 param(
     [switch]$Uninstall,
-    [string]$TaskName = "SecondBrainAuthorRequests"
+    [string]$TaskName = "SecondBrainAuthorRequests",
+    [string]$ListenerTaskName = "SecondBrainAuthorListener"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,37 +27,82 @@ try {
 } catch {}
 
 if ($Uninstall) {
-    $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($existing) {
-        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-        Write-Output "[OK] Zamanlanmis gorev kaldirildi: $TaskName"
-    } else {
-        Write-Output "[BILGI] Kaldirilacak gorev bulunamadi: $TaskName"
+    foreach ($name in @($ListenerTaskName, $TaskName)) {
+        $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        if ($existing) {
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false
+            Write-Output "[OK] Zamanlanmis gorev kaldirildi: $name"
+        } else {
+            Write-Output "[BILGI] Kaldirilacak gorev bulunamadi: $name"
+        }
     }
     exit 0
 }
 
 $RootDir = Split-Path -Parent $PSScriptRoot
-$ScriptPath = Join-Path $RootDir "scripts\run_authors.ps1"
-if (-not (Test-Path $ScriptPath)) {
-    throw "Betik bulunamadi: $ScriptPath"
+$GuardianScript = Join-Path $RootDir "scripts\run_authors.ps1"
+$PythonWExe = Join-Path $RootDir ".venv\Scripts\pythonw.exe"
+$ListenerScript = Join-Path $RootDir "src\listen_authors.py"
+if (-not (Test-Path $GuardianScript)) {
+    throw "Betik bulunamadi: $GuardianScript"
+}
+if (-not (Test-Path $PythonWExe)) {
+    throw "Python bulunamadi: $PythonWExe"
+}
+if (-not (Test-Path $ListenerScript)) {
+    throw "Betik bulunamadi: $ListenerScript"
 }
 
 $CurrentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$Principal = New-ScheduledTaskPrincipal -UserId $CurrentUser -LogonType Interactive -RunLevel Limited
 
-$ActionArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ScriptPath`""
-$Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $ActionArgs -WorkingDirectory $RootDir
+# ---------------------------------------------------------------- (a) Surekli dinleyici
+# Dogrudan pythonw.exe: arada powershell.exe acik kalmadigi icin ~76 MB RAM tasarrufu.
+$ListenerActionArgs = "src\listen_authors.py"
+$ListenerAction = New-ScheduledTaskAction -Execute $PythonWExe -Argument $ListenerActionArgs -WorkingDirectory $RootDir
 
-# (a) Oturum acilisi + 2 dakika gecikme
-$TriggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
-$TriggerLogon.Delay = "PT2M"
+# Oturum acilisi + 1 dakika gecikme
+$ListenerTriggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
+$ListenerTriggerLogon.Delay = "PT1M"
 
-# (b) Oturum acikken her 30 dakikada bir; PS 5.1 icin MaxValue yerine 3650 gun
-$TriggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date) `
+$ListenerSettings = New-ScheduledTaskSettingsSet `
+    -StartWhenAvailable `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit (New-TimeSpan -Seconds 0) `
+    -RestartCount 999 `
+    -RestartInterval (New-TimeSpan -Minutes 1) `
+    -MultipleInstances IgnoreNew `
+    -Priority 7
+
+Register-ScheduledTask `
+    -TaskName $ListenerTaskName `
+    -Action $ListenerAction `
+    -Trigger @($ListenerTriggerLogon) `
+    -Settings $ListenerSettings `
+    -Principal $Principal `
+    -Description "Yazar istekleri dinleyicisi: oturum acilisinda (+1 dk) surekli dinler." `
+    -Force | Out-Null
+
+Write-Output "[OK] Windows Task Scheduler gorevi kuruldu: $ListenerTaskName"
+Write-Output "     Tetikleyici: Oturum acilisi (+1 dk gecikme)"
+Write-Output "     Ayarlar    : Sinirsiz sure, RestartCount=999, RestartInterval=1 dk, IgnoreNew, Priority=7"
+Write-Output "     Komut      : $PythonWExe $ListenerActionArgs"
+
+# ---------------------------------------------------------------- (b) Bekci
+$GuardianActionArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$GuardianScript`""
+$GuardianAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $GuardianActionArgs -WorkingDirectory $RootDir
+
+# Oturum acilisi + 2 dakika gecikme
+$GuardianTriggerLogon = New-ScheduledTaskTrigger -AtLogOn -User $CurrentUser
+$GuardianTriggerLogon.Delay = "PT2M"
+
+# Oturum acikken her 30 dakikada bir; PS 5.1 icin MaxValue yerine 3650 gun
+$GuardianTriggerRepeat = New-ScheduledTaskTrigger -Once -At (Get-Date) `
     -RepetitionInterval (New-TimeSpan -Minutes 30) `
     -RepetitionDuration (New-TimeSpan -Days 3650)
 
-$Settings = New-ScheduledTaskSettingsSet `
+$GuardianSettings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
@@ -59,25 +110,30 @@ $Settings = New-ScheduledTaskSettingsSet `
     -MultipleInstances IgnoreNew `
     -Priority 7
 
-$Principal = New-ScheduledTaskPrincipal -UserId $CurrentUser -LogonType Interactive -RunLevel Limited
-
 Register-ScheduledTask `
     -TaskName $TaskName `
-    -Action $Action `
-    -Trigger @($TriggerLogon, $TriggerRepeat) `
-    -Settings $Settings `
+    -Action $GuardianAction `
+    -Trigger @($GuardianTriggerLogon, $GuardianTriggerRepeat) `
+    -Settings $GuardianSettings `
     -Principal $Principal `
-    -Description "Yazar istekleri dinleyicisi: oturum acilisinda (+2 dk) ve her 30 dakikada bir." `
+    -Description "Bekçi: dinleyici çalışmıyorsa başlatır, kuyruktaki bekleyenleri işler" `
     -Force | Out-Null
 
 Write-Output "[OK] Windows Task Scheduler gorevi kuruldu: $TaskName"
 Write-Output "     Tetikleyici(1): Oturum acilisi (+2 dk gecikme)"
 Write-Output "     Tetikleyici(2): Once + her 30 dakikada bir (3650 gun)"
-Write-Output "     Betik         : $ScriptPath"
+Write-Output "     Betik         : $GuardianScript"
 
-$RegisteredTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($RegisteredTask) {
-    Write-Output ("     Durum         : {0} (State={1})" -f $RegisteredTask.TaskName, $RegisteredTask.State)
-} else {
-    Write-Output "     Durum         : Gorev durumu okunamadi."
+# ---------------------------------------------------------------- Dinleyiciyi hemen baslat
+Write-Output "[BILGI] Dinleyici hemen baslatiliyor: $ListenerTaskName"
+Start-ScheduledTask -TaskName $ListenerTaskName
+Start-Sleep -Seconds 2
+
+foreach ($name in @($ListenerTaskName, $TaskName)) {
+    $registered = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    if ($registered) {
+        Write-Output ("     Durum [{0}]: {1} (State={2})" -f $name, $registered.TaskName, $registered.State)
+    } else {
+        Write-Output ("     Durum [{0}]: gorev durumu okunamadi." -f $name)
+    }
 }

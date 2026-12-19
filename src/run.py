@@ -92,6 +92,11 @@ def _select_target_modules(
     force: bool,
     dry_run: bool,
 ) -> list[dict[str, Any]]:
+    # Modül düzeyindeki yardımcı fonksiyonlar `run_pipeline`'dan önce çalışır;
+    # `src.*` import'ları bilinçli olarak burada yapılır (üstte yapılırsa
+    # `src.utils` dry-run kasa kökünü import anında yanlış çözer).
+    from src.state_manager import should_run_module
+
     selected: list[dict[str, Any]] = []
     for mod in all_modules:
         if only_module and mod["id"] != only_module:

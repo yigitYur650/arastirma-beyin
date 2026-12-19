@@ -2,8 +2,9 @@
 
 Bot şimdiye kadar tek yönlüydü (yalnızca gönderim). Bu modül, kullanıcının bota
 gönderdiği ``/yazar`` komutlarını ``getUpdates`` ile çekip kalıcı bir JSON kuyruğuna
-yazar. Sunucu/daemon yoktur; işleme bilgisayar açıldığında ve açıkken 30 dakikada bir
-tetiklenir. Telegram bekleyen güncellemeleri yalnızca ~24 saat saklar.
+yazar. Telegram'ı sürekli dinleyen arka plan süreci (``listen_authors.py``) uzun
+polling ile bu modülü kullanır; yalnızca tek bir okuyucu olmalıdır (aksi halde Telegram
+409 Conflict döner). Telegram bekleyen güncellemeleri yalnızca ~24 saat saklar.
 """
 
 from __future__ import annotations
@@ -25,6 +26,11 @@ QUEUE_PATH = STATE_DIR / "author_queue.json"
 OFFSET_PATH = STATE_DIR / "telegram_offset.txt"
 
 _HTTP_TIMEOUT_SECONDS = 30
+_LISTEN_EXTRA_TIMEOUT_SECONDS = 15
+
+
+class TelegramConflictError(RuntimeError):
+    """``getUpdates`` 409 Conflict döndüğünde (başka bir okuyucu aynı botu dinliyor) fırlatılır."""
 
 # Türkçe harf -> ASCII dönüşüm tablosu (normalizasyonda küçük harfe indirmeden önce uygulanır,
 # böylece "İ" -> "i" dönüşümü Unicode'un iki kod noktalı alt biçimine takılmaz).
@@ -65,6 +71,7 @@ def parse_command(text: str) -> dict | None:
       - ``yazar: <ad>`` (büyük/küçük harf duyarsız)
       - ``/yardim`` ve ``/help``
       - ``/kuyruk``
+      - ``/durum``
     """
     if not isinstance(text, str):
         return None
@@ -77,6 +84,8 @@ def parse_command(text: str) -> dict | None:
         return {"cmd": "help"}
     if re.fullmatch(r"/kuyruk(?:@\S+)?", low):
         return {"cmd": "queue"}
+    if re.fullmatch(r"/durum(?:@\S+)?", low):
+        return {"cmd": "status"}
 
     match = _AUTHOR_RE.match(stripped) or _AUTHOR_LABEL_RE.match(stripped)
     if not match:
@@ -119,6 +128,7 @@ def fetch_commands(
     chat_id: str,
     offset_path: Path,
     session: Any = None,
+    timeout: int = 0,
 ) -> list[dict]:
     """Telegram ``getUpdates`` ile bekleyen mesajları çekip tanınan komutları döndürür.
 
@@ -126,6 +136,10 @@ def fetch_commands(
     diğerleri yok sayılır ama offset yine ilerletilir. En yüksek ``update_id`` ``offset_path``
     dosyasına yazılır. Ağ/JSON hatasında ``[]`` döner, offset değişmez ve token/URL içermeyen
     bir uyarı basılır.
+
+    ``timeout`` Telegram tarafındaki uzun polling (long polling) süresidir (saniye);
+    HTTP isteğinin kendi zaman aşımı bundan 15 sn fazladır. Yanıt HTTP 409 ise (aynı bot
+    için başka bir ``getUpdates`` isteği var) ``TelegramConflictError`` fırlatılır.
     """
     saved = _read_offset(offset_path)
     offset = saved + 1
@@ -133,20 +147,32 @@ def fetch_commands(
     if session is None:
         session = requests.Session()
 
+    poll_timeout = max(0, int(timeout))
+    # timeout=0 (eski davranış) 30 sn HTTP zaman aşımını korur; uzun polling'de timeout + 15 sn.
+    if poll_timeout == 0:
+        http_timeout = _HTTP_TIMEOUT_SECONDS
+    else:
+        http_timeout = poll_timeout + _LISTEN_EXTRA_TIMEOUT_SECONDS
+
     url = f"https://api.telegram.org/bot{token}/getUpdates"
     params = {
         "offset": offset,
-        "timeout": 0,
+        "timeout": poll_timeout,
         "allowed_updates": json.dumps(["message"]),
     }
 
     # Dikkat: hata mesajlarına asla `exc`/`resp.text` gömülmez; requests istisnaları URL'i
     # (dolayısıyla token'ı) içerebilir.
     try:
-        resp = session.get(url, params=params, timeout=_HTTP_TIMEOUT_SECONDS)
+        resp = session.get(url, params=params, timeout=http_timeout)
     except Exception as exc:
         print(f"  [WARN] Telegram getUpdates isteği başarısız: {type(exc).__name__}")
         return []
+
+    if getattr(resp, "status_code", None) == 409:
+        raise TelegramConflictError(
+            "Telegram getUpdates 409 Conflict: aynı bot için başka bir okuyucu çalışıyor."
+        )
 
     if not getattr(resp, "ok", False):
         print(f"  [WARN] Telegram getUpdates yanıtı hatalı: HTTP {getattr(resp, 'status_code', '?')}")
@@ -333,7 +359,8 @@ def help_text() -> str:
         "<code>/yazar &lt;ad&gt;</code> — örn. <code>/yazar Ayşe Demir</code>\n"
         "<code>/yazar &lt;OpenAlex id&gt;</code> — örn. <code>/yazar A1234567890</code>\n"
         "<code>/kuyruk</code> — bekleyen istekleri göster\n"
+        "<code>/durum</code> — dinleyici ve kuyruk durumunu göster\n"
         "\n"
-        "Bilgisayar açıldığında ya da açıkken 30 dakikada bir işlenir; "
+        "Bilgisayar açıkken birkaç saniye içinde işlenir; "
         "24 saatten uzun kapalı kalırsa istek kaybolabilir."
     )

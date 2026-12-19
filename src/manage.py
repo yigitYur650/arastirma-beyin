@@ -8,6 +8,7 @@ Kullanım:
   python src/manage.py enable <id>
   python src/manage.py disable <id>
   python src/manage.py add "<Konu Adı>"
+  python src/manage.py doctor [--offline]
 """
 
 from __future__ import annotations
@@ -220,7 +221,6 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    ensure_dirs()
     parser = argparse.ArgumentParser(description="Modüler 2. Beyin Modül Yönetim Sihirbazı")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -240,7 +240,15 @@ def main() -> int:
     p_add = sub.add_parser("add", help="Yeni konu modülünü `agy -p` yardımıyla oluşturur")
     p_add.add_argument("topic", help="Yeni modülün konu adı")
 
+    p_doc = sub.add_parser("doctor", help="Kurulum ve sağlık kontrolü yapar")
+    p_doc.add_argument("--offline", action="store_true", help="Ağ kontrollerini atlar")
+
     args = parser.parse_args()
+    if args.command == "doctor":
+        from src import doctor
+
+        return doctor.main(["--offline"] if args.offline else [])
+    ensure_dirs()
     if args.command == "list":
         return cmd_list()
     if args.command == "catalog":
